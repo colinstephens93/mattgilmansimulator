@@ -3,6 +3,7 @@
    ===================================================================== */
 (() => {
 'use strict';
+if (typeof THREE === 'undefined') { if (window.MGS_FAIL) window.MGS_FAIL('engine'); return; }
 
 /* ---------------------------- helpers ---------------------------- */
 const $ = id => document.getElementById(id);
@@ -145,7 +146,13 @@ function portraitSource() {
 
 /* --------------------------- three.js ---------------------------- */
 const canvas = $('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); }
+catch (e) { if (window.MGS_FAIL) window.MGS_FAIL('webgl'); return; }
+// phones can drop the GL context after sleeping; allow the browser to restore it, and offer a reload if it doesn't come back
+let ctxLostTimer = 0;
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); clearTimeout(ctxLostTimer); ctxLostTimer = setTimeout(() => window.MGS_FAIL && window.MGS_FAIL('lost'), 4000); });
+canvas.addEventListener('webglcontextrestored', () => clearTimeout(ctxLostTimer));
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 const scene = new THREE.Scene();
 const SKY = 0x9fd8f5;
@@ -164,7 +171,8 @@ function M(color, o) {
   const k = color + (o ? JSON.stringify(o) : '');
   return matCache[k] || (matCache[k] = new THREE.MeshToonMaterial(Object.assign({ color, gradientMap: gradTex }, o || {})));
 }
-const BM = (color, o) => new THREE.MeshBasicMaterial(Object.assign({ color }, o || {}));
+const bmCache = {};   // shared unlit materials (never mutated after creation) so identical parts can be merged
+const BM = (color, o) => { const k = color + (o ? JSON.stringify(o) : ''); return bmCache[k] || (bmCache[k] = new THREE.MeshBasicMaterial(Object.assign({ color }, o || {}))); };
 function box(w, h, d, mat) { return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), typeof mat === 'number' ? M(mat) : mat); }
 function cyl(rt, rb, h, seg, mat) { return new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), typeof mat === 'number' ? M(mat) : mat); }
 function ball(r, mat, ws = 12, hs = 10) { return new THREE.Mesh(new THREE.SphereGeometry(r, ws, hs), typeof mat === 'number' ? M(mat) : mat); }
@@ -209,6 +217,8 @@ function buildMatt() {
   root.userData = { inner, legL, legR, torso, armL, armR, head, spr, phase: 0 };
   // blob shadow
   const sh = new THREE.Mesh(new THREE.CircleGeometry(1.3, 14), BM(0x000000, { transparent: true, opacity: .3 })); sh.rotation.x = -Math.PI / 2; sh.position.y = .06; root.add(sh);
+  // bake each rigid body part; the animated joints (legs, arms, head) stay separate groups
+  [legL, legR, armL, armR, head].forEach(p => mergeStatic(p, new Set(), 1e6)); mergeStatic(torso, new Set([armL, armR, head]), 1e6);
   return root;
 }
 function drawNameplate(tex) {
@@ -271,6 +281,7 @@ function buildCamry() {
   const sh = new THREE.Mesh(new THREE.CircleGeometry(1, 16), BM(0x000000, { transparent: true, opacity: .35 }));
   sh.rotation.x = -Math.PI / 2; sh.scale.set(2.2, 4.2, 1); sh.position.y = .06; g.add(sh);
   g.userData = { body, hood, bumper, wheels, wheelS, tailM, headM, driver };
+  mergeStatic(body, new Set([hood, bumper, driver, wheelS]), 1e6); mergeStatic(driver, new Set(), 1e6); mergeStatic(bumper, new Set(), 1e6);
   return g;
 }
 
@@ -360,10 +371,12 @@ function facadeMat(kind, color, rw, rh) {
   return facadeMats[k] = new THREE.MeshToonMaterial({ color, map: t, gradientMap: gradTex });
 }
 function addBuilding(x, z, w, d, h, color, o = {}) {
-  const kind = o.kind || 'plain', story = 5;
-  const sx = facadeMat(kind, color, d / 7, h / story), sz = facadeMat(kind, color, w / 7, h / story);
-  const top = M(o.roofColor || 0x6d6d78);
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [sx, sx, top, top, sz, sz]); m.position.set(x, h / 2, z); ext.add(m);
+  const kind = o.kind || 'plain', story = 5, wall = facadeMat(kind, color, 1, 1);
+  const top = M(o.roofColor || 0x6d6d78), geo = new THREE.BoxGeometry(w, h, d), uv = geo.attributes.uv;
+  // box faces are +x,-x,+y,-y,+z,-z with 4 vertices each: scale the side faces' UVs so windows repeat per ~7 units
+  const rx = Math.max(1, Math.round(d / 7)), rz = Math.max(1, Math.round(w / 7)), ry = Math.max(1, Math.round(h / story));
+  for (let f = 0; f < 6; f++) { if (f === 2 || f === 3) continue; const ru = f < 2 ? rx : rz; for (let i = f * 4; i < f * 4 + 4; i++) uv.setXY(i, uv.getX(i) * ru, uv.getY(i) * ry); }
+  const m = new THREE.Mesh(geo, [wall, wall, top, top, wall, wall]); m.position.set(x, h / 2, z); ext.add(m);
   if (o.pitched) { const r = new THREE.Mesh(new THREE.ConeGeometry(.7071, 1, 4), M(o.roofColor || 0x8a6e5a)); r.rotation.y = Math.PI / 4; r.scale.set(w * 1.04, 3.2, d * 1.04); r.position.set(x, h + 1.6, z); ext.add(r); }
   addSolid(extC, x, z, w, d); placed.push({ x, z, hw: w / 2, hd: d / 2 });
   return m;
@@ -527,16 +540,24 @@ let zoneMesh, doorRing;
 const cones = [];
 const coneGeo = new THREE.CylinderGeometry(.12, .62, 1.5, 8), stripeGeo = new THREE.CylinderGeometry(.34, .42, .28, 8);
 const coneMat = M(0xff6a1a), stripeMat = M(0xffffff);
+let coneInst = null;
+function coneMatrix(i, k) {
+  if (k.state === 2) k.g.scale.setScalar(0);
+  k.g.updateMatrix(); coneInst[0].setMatrixAt(i, k.g.matrix); coneInst[1].setMatrixAt(i, k.g.matrix);
+}
 function buildCones() {
   [.1, .165, .24, .3, .38, .45, .55, .62, .7, .78, .85, .92].forEach(f => {
     const base = ROUTE_LEN * f, side = Math.floor(sr() * 2) ? 1 : -1;
     for (let i = 0; i < 5; i++) {
       const p = posAtS(base + i * 2.8), off = clamp(side * (6 - i * 2.2) + srr(-.6, .6), -6.5, 6.5), rx = -p.dz, rz = p.dx;
-      const g = new THREE.Group(); g.add(new THREE.Mesh(coneGeo, coneMat)); const st = new THREE.Mesh(stripeGeo, stripeMat); st.position.y = .15; g.add(st); g.children[0].position.y = .75; st.position.y = .85;
-      g.position.set(p.x + rx * off, 0, p.z + rz * off); ext.add(g);
+      const g = new THREE.Object3D();                          // transform holder only; drawn through the instanced meshes
+      g.position.set(p.x + rx * off, 0, p.z + rz * off);
       cones.push({ g, x: g.position.x, z: g.position.z, state: 0, vx: 0, vy: 0, vz: 0, t: 0, spin: 0 });
     }
   });
+  coneInst = [new THREE.InstancedMesh(coneGeo.clone().translate(0, .75, 0), coneMat, cones.length), new THREE.InstancedMesh(stripeGeo.clone().translate(0, .85, 0), stripeMat, cones.length)];
+  coneInst.forEach(im => { im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); ext.add(im); });   // instances span the map
+  cones.forEach((k, i) => coneMatrix(i, k));
 }
 
 /* ---- collectibles ---- */
@@ -558,6 +579,7 @@ function makeCollectible(type, x, z, loc) {
     tag.scale.set(6, 1.5, 1); tag.position.y = 2.4; g.add(tag);
   }
   const baseY = loc === 'int' ? 2.2 : 2.6; g.position.set(x, baseY, z); (loc === 'int' ? intr : ext).add(g);
+  mergeStatic(g, new Set(), 1e6);
   const o = { type, x, z, loc, g, baseY, taken: false }; collectibles.push(o); return o;
 }
 function buildCollectibles() {
@@ -573,7 +595,7 @@ function buildInteriorCollectibles() {
 /* ---- dynamic actors: traffic, golf carts, joggers, lobbyists ---- */
 const actors = [];
 function addCarActor(mesh, o) {
-  mesh.visible = true; ext.add(mesh);
+  mesh.visible = true; ext.add(mesh); mergeStatic(mesh, new Set(), 1e6);
   const a = Object.assign({ kind: 'car', mesh, s: 0, dir: 1, speed: 14, lo: 0, hi: ROUTE_LEN, lane: 3.6, r: 2.3, stun: 0, x: 0, z: 0, h: 0, wob: 0 }, o);
   actors.push(a); return a;
 }
@@ -589,7 +611,7 @@ function buildTraffic() {
     addPed(p[0], p[1], p[2], p[3], 0x3a3f4a, 0x222233, 3, true); addPed(p[2], p[3], p[0], p[1], 0x59606e, 0x1e2233, 3.4, true); });
 }
 function addPed(ax, az, bx, bz, shirt, pants, speed, brief) {
-  const m = buildPerson(shirt, pants, brief); ext.add(m);
+  const m = buildPerson(shirt, pants, brief); ext.add(m); mergeStatic(m, new Set([m.userData.lL, m.userData.lR]), 1e6);
   actors.push({ kind: 'ped', mesh: m, a: [ax, az], b: [bx, bz], t: Math.random(), dir: 1, speed, r: 1.0, hitT: 0, vy: 0, y: 0, x: ax, z: az, phase: Math.random() * 6 });
 }
 
@@ -669,6 +691,7 @@ const G = {
   copilotCount: 0, callAt: 560 + Math.random() * 340, date: null, dateScore: 0, lunchStage: 0, scrumActive: false, sitX: 0, ffUsed: 0, flags: {}, coolant: null, growlT: 0, speechT: 0, zone: 1, drifting: false, paused: false
 };
 let camShake = 0, camSnap = true;
+const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 G.foot.x = -2; G.foot.z = 24;
 
@@ -928,12 +951,15 @@ function updateActors(dt) {
 }
 
 function updateCones(dt) {
-  for (const k of cones) if (k.state === 1) {
+  let dirty = false;
+  cones.forEach((k, i) => { if (k.state !== 1) return; dirty = true;
     k.t += dt; k.vy -= 40 * dt; k.g.position.x += k.vx * dt; k.g.position.z += k.vz * dt; k.g.position.y += k.vy * dt;
     k.g.rotation.x += k.spin * dt; k.g.rotation.z += k.spin * .7 * dt;
     if (k.g.position.y < 0) { k.g.position.y = 0; k.vy = Math.abs(k.vy) * .35; k.vx *= .7; k.vz *= .7; }
-    if (k.t > 2.8) { k.state = 2; k.g.visible = false; }
-  }
+    if (k.t > 2.8) k.state = 2;
+    coneMatrix(i, k);
+  });
+  if (dirty) coneInst.forEach(im => { im.instanceMatrix.needsUpdate = true; });
 }
 
 function updateCollectibles(dt) {
@@ -1296,7 +1322,7 @@ function finish(kind, reason, sub) {
   if (kind === 'bust') { h = '<div class="stamp">BUSTED</div><div class="reason">' + reason + '</div><p style="font-family:Arial;font-size:12px;margin:0 0 6px">' + (sub || '') + '</p>' + table + retry; Snd.sad(); }
   else if (kind === 'S') {
     h = '<div class="stamp win">S-RANK</div><div class="rpgname">LEGENDARY &middot; THE RPG UNLOCKED</div><div class="victory-art">' + portrait + '<div class="shades"><i></i><i></i></div></div><canvas id="rpg-canvas" width="260" height="380"></canvas></div>' +
-      '<div class="reason">Rum, Pineapple, and Ginger Ale. Ice cold. Earned.</div>' + table + retry; Snd.fanfare(); startConfetti();
+      '<div class="reason">Rum, Pineapple, and Ginger Ale. Ice cold. Earned.</div>' + table + retry; Snd.fanfare(); if (!reduceMotion()) startConfetti();
   } else if (kind === 'A') {
     h = '<div class="stamp rankA">A-RANK</div><div class="rpgname" style="color:#7bd6ff">PROMOTED</div><div class="victory-art">' + portrait + '</div></div><div class="reason">EXCEEDS EXPECTATIONS!</div><p style="font-family:Arial;font-size:12px;margin:0 0 6px">Matt clocks out on time and walks back to his Black Camry, just shy of earning the top-shelf RPG. Score 5,000+ for the drink.</p>' + table + retry; Snd.ding();
   } else {
@@ -1548,7 +1574,7 @@ function updateCamera(dt, title) {
   } else { const f = G.foot; dp.set(f.x, 21, f.z + 20); dl.set(f.x, 0, f.z - 2); }
   if (camSnap) { camPos.copy(dp); camLook.copy(dl); camSnap = false; }
   else { camPos.lerp(dp, damp(G.inCar && !title ? 7 : 6, dt)); camLook.lerp(dl, damp(10, dt)); }
-  camera.position.copy(camPos); if (camShake > 0) camera.position.add(_v.set(rr(-1, 1), rr(-1, 1), rr(-1, 1)).multiplyScalar(camShake * .6));
+  camera.position.copy(camPos); if (camShake > 0 && !reduceMotion()) camera.position.add(_v.set(rr(-1, 1), rr(-1, 1), rr(-1, 1)).multiplyScalar(camShake * .6));
   camera.lookAt(camLook); camera.fov = lerp(camera.fov, fov, damp(4, dt)); camera.updateProjectionMatrix();
 }
 
@@ -1606,8 +1632,18 @@ function resize() {
 }
 window.addEventListener('resize', resize); window.addEventListener('orientationchange', () => setTimeout(resize, 200));
 
+(() => {   // iPhone/iPad Safari, not already installed: suggest Add to Home Screen
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const installed = navigator.standalone || (window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches));
+  if (ios && !installed) $('a2hs').classList.remove('hidden');
+})();
+function rotateTip() {
+  if (G.mode !== 'play' || document.body.classList.contains('kbd') || innerHeight <= innerWidth) return;
+  try { if (localStorage.getItem('mgs-rotate-tip')) return; localStorage.setItem('mgs-rotate-tip', '1'); } catch (_) { return; }
+  toast('TIP: TURN YOUR PHONE SIDEWAYS FOR A WIDER VIEW', 3200);
+}
 function startGame() {
-  Snd.init(); G.mode = 'play'; $('title').classList.add('hidden'); $('hud').classList.remove('hidden'); $('controls').classList.remove('hidden');
+  Snd.init(); G.mode = 'play'; setTimeout(rotateTip, 3600); $('title').classList.add('hidden'); $('hud').classList.remove('hidden'); $('controls').classList.remove('hidden');
   if (G.idleJoy) G.idleJoy(); toast('7:30 AM. RUN TO YOUR BLACK CAMRY!', 3000); camSnap = true; G.zone = 1;
 }
 $('start-btn').addEventListener('pointerdown', e => { e.preventDefault(); startGame(); });
@@ -1615,9 +1651,22 @@ $('start-btn').addEventListener('click', () => { if (G.mode === 'title') startGa
 window.addEventListener('pointerdown', () => Snd.init(), { passive: true });
 
 let last = performance.now(), mmT = 0;
+// adaptive resolution: if the frame rate stays low, render fewer pixels (down to 1.25x); raise it again when there is headroom
+const DPR_MAX = Math.min(window.devicePixelRatio || 1, 2), DPR_MIN = Math.min(1.25, DPR_MAX);
+const fpsWin = { t: 0, n: 0, slow: 0, fast: 0, bad: false };
+G.dpr = DPR_MAX;
+function trackFps(raw) {
+  if (DPR_MAX <= 1 || G.mode !== 'play' || G.paused) return;
+  if (raw > .25) fpsWin.bad = true;                  // a hitch (tab switch, alert): ignore this window
+  fpsWin.t += raw; fpsWin.n++; if (fpsWin.t < 2) return;
+  const fps = fpsWin.n / fpsWin.t, bad = fpsWin.bad; fpsWin.t = fpsWin.n = 0; fpsWin.bad = false; if (bad) return;
+  if (fps < 40) { fpsWin.fast = 0; if (++fpsWin.slow >= 2 && G.dpr > DPR_MIN) { G.dpr = Math.max(DPR_MIN, G.dpr - .25); renderer.setPixelRatio(G.dpr); fpsWin.slow = 0; } }
+  else if (fps > 55) { fpsWin.slow = 0; if (++fpsWin.fast >= 4 && G.dpr < DPR_MAX) { G.dpr = Math.min(DPR_MAX, G.dpr + .25); renderer.setPixelRatio(G.dpr); fpsWin.fast = 0; } }
+  else fpsWin.slow = fpsWin.fast = 0;
+}
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  const raw = (now - last) / 1000, dt = Math.min(.05, raw); last = now; trackFps(raw);
   if (G.mode === 'play' && G.paused) { renderer.render(scene, camera); return; }
   if (G.mode === 'play') {
     update(dt);
@@ -1637,12 +1686,67 @@ function frame(now) {
   renderer.render(scene, camera);
 }
 
+/* ====================== STATIC GEOMETRY MERGING ======================
+   The world is built from ~2,000 small meshes. Each one is a separate draw call, which is what costs
+   frame time and battery on phones (the triangle count is tiny). After building, every static mesh is
+   baked into one mesh per (material, map cell): same look, a few dozen draw calls, and cells off-screen
+   are still culled. Anything that moves, animates or swaps material is listed in `skip` and left alone. */
+function mergeStatic(root, skip, cell) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), buckets = new Map(), victims = [], m = new THREE.Matrix4(), nm = new THREE.Matrix3(), wp = new THREE.Vector3();
+  (function walk(o) {
+    if (skip.has(o)) return;
+    if (o.isMesh && o.geometry && o.geometry.isBufferGeometry && o.geometry.attributes.position && o.geometry.attributes.normal) {
+      const g = o.geometry, mats = Array.isArray(o.material) ? o.material : [o.material];
+      const total = g.index ? g.index.count : g.attributes.position.count;
+      const groups = Array.isArray(o.material) && g.groups.length ? g.groups : [{ start: 0, count: total, materialIndex: 0 }];
+      o.getWorldPosition(wp); const key = Math.round(wp.x / cell) + ',' + Math.round(wp.z / cell);
+      const mw = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+      groups.forEach(gr => { const mat = mats[gr.materialIndex]; if (!mat) return; const k = mat.uuid + '|' + key;
+        if (!buckets.has(k)) buckets.set(k, { mat, items: [] }); buckets.get(k).items.push({ g, mw, start: gr.start, count: Math.min(gr.count, total - gr.start) }); });
+      victims.push(o);
+    }
+    o.children.slice().forEach(walk);
+  })(root);
+  buckets.forEach(({ mat, items }) => {
+    let nv = 0, ni = 0; items.forEach(it => { nv += it.g.attributes.position.count; ni += it.count; });
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    let vo = 0, io = 0; const v = new THREE.Vector3();
+    items.forEach(it => {
+      const P = it.g.attributes.position, N = it.g.attributes.normal, U = it.g.attributes.uv, I = it.g.index; m.copy(it.mw); nm.getNormalMatrix(m);
+      for (let i = 0; i < P.count; i++) {
+        v.fromBufferAttribute(P, i).applyMatrix4(m); pos.set([v.x, v.y, v.z], (vo + i) * 3);
+        v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); nor.set([v.x, v.y, v.z], (vo + i) * 3);
+        if (U) { uv[(vo + i) * 2] = U.getX(i); uv[(vo + i) * 2 + 1] = U.getY(i); }
+      }
+      for (let i = 0; i < it.count; i++) idx[io + i] = vo + (I ? I.getX(it.start + i) : it.start + i);
+      vo += P.count; io += it.count;
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.computeBoundingSphere();
+    root.add(new THREE.Mesh(geo, mat));
+  });
+  victims.forEach(o => o.parent && o.parent.remove(o));
+  (function prune(o) { o.children.slice().forEach(prune); if (o !== root && !o.isMesh && !o.isSprite && !skip.has(o) && o.children.length === 0 && o.parent) o.parent.remove(o); })(root);
+  return { meshes: victims.length, merged: buckets.size };
+}
+
 /* ============================ INIT ============================ */
-buildExterior(); buildCones(); buildCollectibles(); buildTraffic(); buildInterior(); buildInteriorCollectibles();
+{
+  const extDynamic = new Set(ext.children);                        // camry, smoke puffs: added before the world is built
+  buildExterior(); extDynamic.add(zoneMesh); extDynamic.add(doorRing);
+  G.mergeStats = { ext: mergeStatic(ext, extDynamic, 120) };
+  buildCones(); buildCollectibles(); buildTraffic();
+  buildInterior();
+  G.mergeStats.int = mergeStatic(intr, new Set([turnArm, ...Object.values(RINGS).map(R => R.mesh)]), 1e6);
+  buildInteriorCollectibles();
+}
 camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; camry.userData.driver.visible = false;
 matt.position.set(G.foot.x, 0, G.foot.z); matt.rotation.y = G.foot.h;
 resize(); camSnap = true;
-window.MGS = { G, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera };   // debug hook
+window.MGS = { G, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
 requestAnimationFrame(frame);
+window.MGS_BOOTED = true;
 try { if (sessionStorage.getItem('mgs-retry') === '1') { sessionStorage.removeItem('mgs-retry'); startGame(); } } catch (_) {}
 })();

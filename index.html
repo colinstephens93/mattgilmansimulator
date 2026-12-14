@@ -9,8 +9,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0b1220">
 <meta name="description" content="A 3D arcade open-world commute through Tallahassee. Beef, rice, Copilot tokens, and one very cold RPG.">
-<link rel="icon" href="matt.png">
-<link rel="apple-touch-icon" href="matt.png">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Gilman Sim">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -143,6 +145,7 @@
     </ul>
     <p id="best-line" class="hidden"></p>
     <button id="start-btn" class="gbtn green wide">TAP TO CLOCK IN</button>
+    <p id="a2hs" class="small hidden">On iPhone: tap Share, then <b>Add to Home Screen</b> to play full-screen without the browser bars.</p>
     <p class="small">Desktop: WASD / arrows move &middot; W gas &middot; Space brake &middot; Shift sprint &middot; E interact/exit &middot; P or Esc pause &middot; M mute &middot; F fast-forward</p>
   </div>
 </div>
@@ -150,7 +153,36 @@
 <!-- ============ END ============ -->
 <div id="end" class="screen hidden"><div id="end-card"></div></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<!-- ============ LOAD FAILURE ============ -->
+<div id="boot-error" class="screen hidden">
+  <div class="title-card">
+    <h1>MATT GILMAN<br><span>SIMULATOR</span></h1>
+    <p id="boot-msg" class="tag"></p>
+    <button id="boot-reload" class="gbtn green wide" onclick="location.reload()">RELOAD</button>
+  </div>
+</div>
+<script>
+/* Shows a clear message instead of a dead screen if the game can't start (files didn't load, no WebGL, or an error during setup). */
+(function () {
+  var MSG = {
+    engine: 'The game files didn\'t finish loading. Check your connection, then reload.',
+    webgl: 'This browser couldn\'t start 3D graphics. Try the latest Safari or Chrome, and make sure hardware acceleration is turned on.',
+    crash: 'Something went wrong while the game was starting. Reload to try again.',
+    lost: 'Your browser reset the 3D graphics (this can happen after the phone sleeps). Reload to keep playing. This run\'s progress can\'t be recovered.'
+  };
+  window.MGS_FAIL = function (kind) {
+    if (window.MGS_BOOTED && kind !== 'lost') return;
+    document.getElementById('boot-msg').textContent = MSG[kind] || MSG.crash;
+    document.getElementById('boot-error').classList.remove('hidden');
+  };
+  window.addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t.tagName === 'SCRIPT') window.MGS_FAIL('engine');      // a script file failed to download
+    else if (t === window || !t || !t.tagName) window.MGS_FAIL('crash');  // an exception during startup (images are ignored)
+  }, true);
+})();
+</script>
+<script src="vendor/three.r128.min.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

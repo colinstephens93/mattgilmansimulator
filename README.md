@@ -14,8 +14,18 @@ Pure static client-side app. No build step, no backend.
 
 - `index.html` - viewport setup, HUD layout, mini-game modals, script imports
 - `style.css` - arcade UI, responsive touch controls, safe-area handling
-- `game.js` - Three.js (r128 via CDN) world, Camry physics, walkable EY office, clock, mini-games, Web Audio synth
+- `game.js` - Three.js world, Camry physics, walkable EY office, clock, mini-games, Web Audio synth
+- `vendor/three.r128.min.js` - Three.js r128, bundled (byte-identical to the cdnjs copy, MIT licence header inside) so the game never depends on a third-party CDN
+- `manifest.webmanifest`, `icons/` - Home Screen / install icons and full-screen launch settings
 - `matt.png` - Matt's headshot (HUD reaction portrait, 3D nameplate billboard, title and victory screens). If it is missing or renamed, a canvas cartoon avatar is used instead.
+
+### Performance notes
+
+The world is built from about 2,000 small meshes. Right after building, `mergeStatic()` bakes every static mesh into one mesh per material per map cell, and the traffic cones are drawn as two instanced meshes, which takes the commute from roughly 1,050-1,250 draw calls per frame to about 200-220 with the same look. Anything that moves, animates or changes material is excluded from merging; if you add a new animated object to the world, add it to the `skip` set passed to `mergeStatic()` (or add it after the merge runs).
+
+Rendering resolution starts at up to 2x and steps down (to no lower than 1.25x) if the frame rate stays under 40 fps, then climbs back when there is headroom.
+
+If the game can't start (files didn't load, no WebGL, or an error during setup), a reload screen explains what happened instead of leaving a blank page.
 
 ## Controls
 
@@ -97,3 +107,5 @@ then open `http://localhost:8000`.
 ## Notes for iPhone Safari
 
 The viewport is locked, `touch-action: none` / `user-select: none` suppress zoom and selection, the pixel ratio is capped at 2, and audio unlocks on the first tap on the title screen.
+
+On iPhone Safari the title screen suggests **Share > Add to Home Screen**; launched from the Home Screen the game runs full-screen with its own icon. The first time you play in portrait, a tip suggests turning the phone sideways for a wider view (portrait is fully supported). If the system **Reduce Motion** setting is on, looping animations, camera shake and confetti are turned off.

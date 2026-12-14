@@ -326,3 +326,12 @@ body.kbd .gbtn.pulse{animation:pulse2 .9s infinite}
   body #m-call{--cs:1.45}
   body.kbd #keys{font-size:13px}
 }
+
+/* ---------- Reduced motion: stop looping decoration; keep feedback that carries information ---------- */
+@media (prefers-reduced-motion: reduce){
+  #start-btn,.gbtn.pulse,body.kbd .gbtn.pulse,#ff-btn,#clock.urgent,#meters.hot .token,#portrait .gold-aura,#portrait.shake,#portrait .sweat,
+  .snow,#edge-arrow,#m-call.ringing,#rpg-canvas,.best.new,.lock,.card,#sc-options button.wrong,#cn-grid button.shake,.stamp,.shades{animation:none!important}
+  .shades{top:30%}
+  #fade{transition:none}
+  #portrait.sweaty .sweat{display:block;opacity:.8}
+}
