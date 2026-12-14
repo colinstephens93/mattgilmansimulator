@@ -34,7 +34,19 @@ Pure static client-side app. No build step, no backend.
 
 While driving, the stick's horizontal axis steers and pushing it forward is an analog throttle, so you can drive one-thumbed (GAS still gives full throttle). Pulling down while nearly stopped reverses.
 
-The game pauses itself and silences all audio when you switch apps or tabs, and stays paused until you tap RESUME. Mute is remembered between visits. Keyboard hints appear on the mini-game buttons only on devices with a mouse.
+The game pauses itself and silences all audio when you switch apps or tabs, and stays paused until you tap RESUME. Mute is remembered between visits.
+
+On a computer with a mouse and keyboard the on-screen stick and buttons are replaced by a controls legend (bottom-left) and an "E" prompt for the current action, and the HUD and mini-games scale up on larger screens. Touching the screen switches back to touch controls; typing switches to keyboard mode again.
+
+### Finding your way
+
+- A yellow readout under the mission shows the distance to the Camry, the office door, or (while driving) the EY office by road.
+- While driving to the office, the minimap's dashed guide line follows the roads; if you leave the road to cut across Cascades Park it points straight at the office instead.
+- When the objective is off-screen, a pulsing arrow at the edge of the screen points toward it.
+
+### Best score and sharing
+
+Your best score and rank are saved on the device and shown on the title screen. The results screen calls out a new personal best and has a **Share score** button (the share sheet on iPhone, copy to clipboard elsewhere).
 
 There are no fail states: nothing in the game busts Matt or ends the run early. Missing a window only costs bonus points, and the game ends when all five objectives are done.
 

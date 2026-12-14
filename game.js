@@ -736,6 +736,12 @@ const input = { x: 0, y: 0, gas: false, brake: false, sprint: false, kx: 0, ky: 
 })();
 const stickX = () => clamp(input.x + input.kx, -1, 1), stickY = () => clamp(input.y + input.ky, -1, 1);
 
+// keyboard UI (no on-screen stick, key prompts) on mouse + keyboard devices; switches live if the player touches the screen or types
+const setKbd = on => { if (document.body.classList.contains('kbd') !== on) { document.body.classList.toggle('kbd', on); if (!on && G.idleJoy) setTimeout(G.idleJoy, 0); } };
+setKbd(!!(window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches));
+window.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') setKbd(false); }, { capture: true, passive: true });
+window.addEventListener('keydown', e => { if (/^(Key[WASDE]|Arrow|Space|Shift)/.test(e.code)) setKbd(true); }, { capture: true });
+
 /* ============================ COLLISION ============================ */
 function collide(px, pz, r, C) {
   let hx = 0, hz = 0, hit = false;
@@ -1280,7 +1286,11 @@ function finish(kind, reason, sub) {
   const rows = [['Core objectives', G.bd.obj], ['Arrival bonus (' + (G.arriveStr || 'never') + ')', G.bd.arrive], ['Time remaining / fast-forward', G.bd.time], ['Collectibles (' + G.counts.collect + ')', G.bd.collect], ['Traffic cones (' + G.counts.cones + ')', G.bd.cones], ['Capitol drifts (' + G.counts.drifts + ')', G.bd.drift], ['Copilot reviews & connections', G.bd.other - G.dateScore]];
   if (G.date) rows.push(['Ashlyn (RailHouse Tavern): ' + ({ yes: 'date accepted', no: 'politely declined', missed: 'went to voicemail' })[G.date], G.dateScore]);
   const table = '<table class="sum">' + rows.map(r => '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td></tr>').join('') + '<tr class="tot"><td>TOTAL</td><td>' + G.score + '</td></tr></table>';
-  const retry = '<button id="retry-btn" class="gbtn green wide">ONE-TAP RETRY</button>';
+  const prev = loadBest(), isBest = !prev || G.score > prev.score;
+  if (isBest) saveBest({ score: G.score, rank: RANK_NAME[kind] || kind });
+  const bestLine = isBest ? (prev ? '<div class="best new">NEW PERSONAL BEST! (OLD: ' + prev.score + ')</div>' : '<div class="best new">FIRST RUN ON THE BOOKS!</div>')
+                          : '<div class="best">PERSONAL BEST: ' + prev.score + ' (' + prev.rank + ')</div>';
+  const retry = bestLine + '<div class="end-btns"><button id="share-btn" class="gbtn blue wide">SHARE SCORE</button><button id="retry-btn" class="gbtn green wide">ONE-TAP RETRY</button></div>';
   let h = '';
   const portrait = '<div class="vportrait"><img src="' + ($('portrait-img').currentSrc || 'matt.png') + '" alt="Matt">';
   if (kind === 'bust') { h = '<div class="stamp">BUSTED</div><div class="reason">' + reason + '</div><p style="font-family:Arial;font-size:12px;margin:0 0 6px">' + (sub || '') + '</p>' + table + retry; Snd.sad(); }
@@ -1294,8 +1304,25 @@ function finish(kind, reason, sub) {
   }
   $('end-card').innerHTML = h; $('end').classList.remove('hidden');
   $('retry-btn').addEventListener('pointerdown', e => { e.preventDefault(); try { sessionStorage.setItem('mgs-retry', '1'); } catch (_) {} location.reload(); });
+  $('share-btn').addEventListener('click', () => shareScore(kind));
   G.rpgCanvas = $('rpg-canvas');
 }
+const RANK_NAME = { S: 'S-RANK', A: 'A-RANK', B: 'CLOCKED OUT' };
+function loadBest() { try { const b = JSON.parse(localStorage.getItem('mgs-best')); return b && typeof b.score === 'number' ? b : null; } catch (_) { return null; } }
+function saveBest(b) { try { localStorage.setItem('mgs-best', JSON.stringify(b)); } catch (_) {} }
+async function shareScore(kind) {
+  const btn = $('share-btn'), url = location.origin + location.pathname;
+  const text = 'I scored ' + G.score.toLocaleString('en-US') + ' in Matt Gilman Simulator: ' +
+    (kind === 'S' ? 'S-RANK and an ice-cold RPG.' : kind === 'A' ? 'A-RANK, promoted. No RPG yet.' : 'clocked out. Beat me.');
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Matt Gilman Simulator', text, url }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(text + ' ' + url); btn.textContent = 'COPIED TO CLIPBOARD'; }
+  catch (_) { btn.textContent = 'COPY: ' + url; }
+  setTimeout(() => { if (btn.isConnected) btn.textContent = 'SHARE SCORE'; }, 2500);
+}
+(() => { const b = loadBest(); if (b) { const el = $('best-line'); el.textContent = 'YOUR BEST: ' + b.score.toLocaleString('en-US') + ' (' + b.rank + ')'; el.classList.remove('hidden'); } })();
 function drawRPG(cv, t) {
   const x = cv.getContext('2d'), W = cv.width, H = cv.height; x.clearRect(0, 0, W, H);
   const top = 90, bot = 350, lt = 56, rt = 204, lb = 82, rb = 178;
@@ -1333,6 +1360,43 @@ function updateConfetti(dt) {
     x.save(); x.translate(p.x, p.y); x.rotate(p.a); x.fillStyle = p.c; x.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); x.restore(); });
 }
 
+/* ============================ GUIDE (distance, road route, edge arrow) ============================ */
+const S_ZONE = (() => { const g = ROUTE_SEG[ROUTE_SEG.length - 1]; return g.s0 + (g.a[0] - ZONE.x); })();   // route distance of the EY parking zone
+function nearestOnRoute(px, pz) {
+  let best = 1e9, bs = 0;
+  for (const g of ROUTE_SEG) { const t = clamp((px - g.a[0]) * g.dx + (pz - g.a[1]) * g.dz, 0, g.l), d = Math.hypot(px - (g.a[0] + g.dx * t), pz - (g.a[1] + g.dz * t)); if (d < best) { best = d; bs = g.s0 + t; } }
+  return { lat: best, s: bs };
+}
+const guide = { dist: null, route: null };
+function updateGuide() {
+  guide.dist = guide.route = null; const o = curObj;
+  if (!o || G.loc !== 'ext' || o.x == null) return;
+  const p = G.inCar ? G.car : G.foot, straight = dist(p.x, p.z, o.x, o.z);
+  guide.dist = straight;
+  if (o.x === ZONE.x && o.z === ZONE.z) {            // driving to the office: follow the roads unless Matt is off cutting across the park
+    const n = nearestOnRoute(p.x, p.z);
+    if (n.lat < 30 && n.s < S_ZONE) { guide.route = n; guide.dist = Math.max(straight, n.lat + (S_ZONE - n.s)); }
+  }
+}
+function fmtDist(d) { return d >= 1000 ? (d / 1000).toFixed(1) + ' KM' : (Math.round(d / 10) * 10) + ' M'; }
+function updateEdgeArrow() {
+  const el = $('edge-arrow'), o = curObj;
+  let wx = null, wz = null;
+  if (o && !G.modal && G.mode === 'play') { if (o.ring) { wx = RINGS[o.ring].x + IX; wz = RINGS[o.ring].z; } else if (o.x != null) { wx = o.x + (G.loc === 'int' ? IX : 0); wz = o.z; } }
+  if (wx == null) { setCls(el, 'hidden', true); return; }
+  _v.set(wx, 2, wz).project(camera);
+  const behind = _v.z > 1; let nx = _v.x, ny = _v.y;
+  if (!behind && Math.abs(nx) < .9 && Math.abs(ny) < .85) { setCls(el, 'hidden', true); return; }
+  if (behind) { nx = -nx; ny = -ny; if (Math.abs(nx) < 1e-3 && Math.abs(ny) < 1e-3) ny = -1; }
+  const W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
+  let dx = nx * cx, dy = -ny * cy;                    // screen-space direction from the centre
+  const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+  const port = H > W, L = 36, R = W - 36, T = Math.min(H * .42, port ? 230 : 150), B = H - (port ? Math.min(H * .4, 300) : Math.min(H * .3, 150));   // stay clear of the HUD and the thumb controls
+  const k = Math.min(dx > 0 ? (R - cx) / dx : dx < 0 ? (L - cx) / dx : 1e9, dy > 0 ? (B - cy) / dy : dy < 0 ? (T - cy) / dy : 1e9);
+  el.style.transform = 'translate(' + (cx + dx * k - 26) + 'px,' + (cy + dy * k - 26) + 'px) rotate(' + Math.atan2(dy, dx) + 'rad)';
+  setCls(el, 'hidden', false);
+}
+
 /* ============================ HUD ============================ */
 const hc = {};
 function setText(id, v) { if (hc[id] !== v) { hc[id] = v; $(id).textContent = v; } }
@@ -1352,6 +1416,10 @@ const ZT = { 1: 'THE CANOPY OAKS AT SOUTHWOOD', 2: 'CASCADES PARK - CUT ACROSS T
 function updateHUD(dt) {
   setText('clock', fmtClock(G.gm) + ' EST'); setCls($('clock'), 'urgent', !G.badged && T_DEADLINE - G.gm < 15 && G.gm < T_LATE + 1);
   curObj = objective(); setText('mission', curObj.txt);
+  updateGuide(); if (guide.dist != null && guide.dist < 15) guide.dist = null; setCls($('dist'), 'hidden', guide.dist == null);
+  if (guide.dist != null) setText('dist', (guide.route ? 'EY OFFICE BY ROAD: ' : G.inCar ? 'EY OFFICE: ' : carInZone() ? 'EY DOOR: ' : 'CAMRY: ') + fmtDist(guide.dist));
+  updateEdgeArrow();
+  setText('keys', G.inCar ? 'W GAS  ·  S REVERSE  ·  A/D STEER  ·  SPACE DRIFT  ·  E EXIT  ·  P PAUSE' : 'WASD MOVE  ·  SHIFT SPRINT  ·  E INTERACT  ·  F FAST-FORWARD  ·  P PAUSE  ·  M MUTE');
   setText('score', 'SCORE: ' + pad4(G.score)); setW('rpg-fill', Math.min(100, G.score / 5000 * 100));
   setText('token-val', Math.round(G.token) + '%'); setW('token-fill', G.token); setText('hunger-val', Math.round(G.hunger) + '%'); setW('hunger-fill', G.hunger);
   setCls($('meters'), 'hot', G.token > 85); setCls($('portrait'), 'sweaty', G.token > 85); setCls($('portrait'), 'gold', G.buff);
@@ -1402,7 +1470,14 @@ function drawMinimap() {
   if (o) { if (o.ring) { ox = RINGS[o.ring].x; oz = RINGS[o.ring].z; } else if (o.x != null) { ox = o.x; oz = o.z; } }
   if (ox != null) {
     let t = tr(ox, oz), dx = t[0] - R, dz = t[1] - R, l = Math.hypot(dx, dz), m = R - 8; if (l > m) { dx = dx / l * m; dz = dz / l * m; }
-    x.strokeStyle = 'rgba(255,230,0,' + (.55 + .35 * Math.sin(G.t * 6)) + ')'; x.lineWidth = 4; x.setLineDash([8, 6]); x.beginPath(); x.moveTo(R, R); x.lineTo(R + dx, R + dz); x.stroke(); x.setLineDash([]);
+    x.strokeStyle = 'rgba(255,230,0,' + (.55 + .35 * Math.sin(G.t * 6)) + ')'; x.lineWidth = 4; x.setLineDash([8, 6]); x.beginPath();
+    if (ext_ && guide.route) {                       // follow the roads: Matt -> nearest road point -> remaining turns -> parking zone
+      x.save(); x.beginPath(); x.arc(R, R, R - 4, 0, TAU); x.clip(); x.beginPath(); x.moveTo(R, R);
+      const q = posAtS(guide.route.s), pts = [[q.x, q.z]];
+      ROUTE_SEG.forEach(g => { if (g.s0 > guide.route.s && g.s0 < S_ZONE) pts.push(g.a); }); pts.push([ox, oz]);
+      pts.forEach(pt => { const a = tr(pt[0], pt[1]); x.lineTo(a[0], a[1]); }); x.stroke(); x.restore();
+    } else { x.moveTo(R, R); x.lineTo(R + dx, R + dz); x.stroke(); }
+    x.setLineDash([]);
     x.fillStyle = '#ffe600'; x.strokeStyle = '#000'; x.lineWidth = 2; x.beginPath(); x.arc(R + dx, R + dz, 7, 0, TAU); x.fill(); x.stroke();
   }
   x.fillStyle = '#fff'; x.strokeStyle = '#000'; x.lineWidth = 2; x.beginPath(); x.moveTo(R, R - 10); x.lineTo(R + 7, R + 8); x.lineTo(R, R + 4); x.lineTo(R - 7, R + 8); x.closePath(); x.fill(); x.stroke();
@@ -1422,7 +1497,8 @@ function update(dt) {
   // hunger (drains from 7:30 until the mandatory lunch is eaten)
   const moving = G.inCar ? false : G.sprinting;
   if (!G.done.lunch) G.hunger = Math.max(0, G.hunger - .4 * (moving ? 1.6 : 1) * dt * rate);
-  if (!G.done.lunch && G.hunger < 30) { G.growlT -= dt; if (G.growlT <= 0) { G.growlT = 6; Snd.growl(); say('Macros dropping... need ground beef and rice...', 3); } }
+  if (!G.done.lunch && G.hunger < 30) { G.growlT -= dt; if (G.growlT <= 0) { G.growlT = 12; Snd.growl();
+    if (!(G.t - (G.lastHungerSay || -99) < 36)) { G.lastHungerSay = G.t; say('Macros dropping... need ground beef and rice...', 3); } } }
   // token cooling
   if (G.tokenLock > 0) { G.tokenLock -= dt; if (G.tokenLock <= 0) { G.tokenLock = 0; G.token = 60; if (G.coolant) { intr.remove(G.coolant.mesh); G.coolant = null; } toast('RATE LIMIT LIFTED. TOKENS RESET TO 60%.', 2400); } }
   else if (G.t - G.lastTap > .9 && G.token > 0) G.token = Math.max(0, G.token - 4 * dt);
@@ -1466,8 +1542,9 @@ function updateCamera(dt, title) {
     const port = innerHeight > innerWidth, k = port ? 1 : .35, f = G.foot, d = port ? 1.3 : 1;
     const tx = IX + f.x * k, tz = f.z * k * .8; dp.set(tx, 31 * d, tz + 29 * d); dl.set(tx, 0, tz); fov = 52;
   } else if (G.inCar) {
-    const c = G.car, sp = Math.hypot(c.vx, c.vz), fx = Math.sin(c.h), fz = Math.cos(c.h), back = 13 + sp * .09;
-    dp.set(c.x - fx * back, 6.8 + sp * .035, c.z - fz * back); dl.set(c.x + fx * 6, 1.6, c.z + fz * 6); fov = 55 + sp * .22 + (G.turbo > 0 ? 6 : 0);
+    const c = G.car, sp = Math.hypot(c.vx, c.vz), fx = Math.sin(c.h), fz = Math.cos(c.h), port = innerHeight > innerWidth * 1.1;
+    const back = port ? 19 + sp * .14 : 13 + sp * .09, up = port ? 11 + sp * .06 : 6.8 + sp * .035, ahead = port ? 14 : 6;
+    dp.set(c.x - fx * back, up, c.z - fz * back); dl.set(c.x + fx * ahead, 1.6, c.z + fz * ahead); fov = 55 + sp * .22 + (G.turbo > 0 ? 6 : 0);
   } else { const f = G.foot; dp.set(f.x, 21, f.z + 20); dl.set(f.x, 0, f.z - 2); }
   if (camSnap) { camPos.copy(dp); camLook.copy(dl); camSnap = false; }
   else { camPos.lerp(dp, damp(G.inCar && !title ? 7 : 6, dt)); camLook.lerp(dl, damp(10, dt)); }
@@ -1565,7 +1642,7 @@ buildExterior(); buildCones(); buildCollectibles(); buildTraffic(); buildInterio
 camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; camry.userData.driver.visible = false;
 matt.position.set(G.foot.x, 0, G.foot.z); matt.rotation.y = G.foot.h;
 resize(); camSnap = true;
-window.MGS = { G, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp };   // debug hook
+window.MGS = { G, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera };   // debug hook
 requestAnimationFrame(frame);
 try { if (sessionStorage.getItem('mgs-retry') === '1') { sessionStorage.removeItem('mgs-retry'); startGame(); } } catch (_) {}
 })();

@@ -147,7 +147,7 @@ button{font-family:var(--font);touch-action:none;-webkit-user-select:none;user-s
   background-size:140px 140px;animation:snow 5s linear infinite;opacity:.7}
 #m-conn .mbody{z-index:2}
 
-body.modal-open #btns-drive,body.modal-open #btns-foot,body.modal-open #joy-zone{display:none!important}
+body.modal-open #btns-drive,body.modal-open #btns-foot,body.modal-open #joy-zone,body.modal-open #keys{display:none!important}
 
 #fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .35s;z-index:40}
 #fade.on{opacity:1}
@@ -249,9 +249,9 @@ h1 span{color:var(--ey)}
 }
 
 /* ---------- Phone call event ---------- */
-#m-call{position:fixed;z-index:35;left:50%;top:46%;transform:translate(-50%,-50%);width:min(360px,calc(100vw - 24px));background:#0e1626f7;border:3px solid #7dff9a;border-radius:18px;padding:12px 14px;text-align:center;box-shadow:0 8px 30px #000b}
+#m-call{--cs:1;position:fixed;z-index:35;left:50%;top:46%;transform:translate(-50%,-50%) scale(var(--cs));width:min(360px,calc(100vw - 24px));background:#0e1626f7;border:3px solid #7dff9a;border-radius:18px;padding:12px 14px;text-align:center;box-shadow:0 8px 30px #000b}
 #m-call.ringing{animation:ringshake .5s infinite}
-@keyframes ringshake{0%,100%{transform:translate(-50%,-50%)}25%{transform:translate(calc(-50% - 4px),-50%) rotate(-2deg)}75%{transform:translate(calc(-50% + 4px),-50%) rotate(2deg)}}
+@keyframes ringshake{0%,100%{transform:translate(-50%,-50%) scale(var(--cs))}25%{transform:translate(calc(-50% - 4px),-50%) scale(var(--cs)) rotate(-2deg)}75%{transform:translate(calc(-50% + 4px),-50%) scale(var(--cs)) rotate(2deg)}}
 #m-call h3{margin:2px 0;font-size:14px;color:#7dff9a;letter-spacing:1px}
 #m-call .phone{font-size:34px;line-height:1}
 #m-call .who{margin:3px 0;font-size:16px}
@@ -277,9 +277,52 @@ body.modal-open #sys{opacity:.6}
 .pause-card p{margin:0;font-family:Arial,sans-serif;font-weight:700;font-size:13px;color:#cfe0ff}
 .pause-card .gbtn{min-width:220px;font-size:17px;padding:14px 20px}
 
-/* ---------- Keyboard hints (mouse + keyboard devices only) ---------- */
+/* ---------- Keyboard mode (body.kbd: set by JS on mouse + keyboard devices, cleared on touch) ---------- */
 .kh{display:none}
-@media (hover:hover) and (pointer:fine){
-  .kh{display:inline-block;margin-left:8px;padding:1px 6px;border:1.5px solid currentColor;border-radius:5px;font-size:.62em;opacity:.8;vertical-align:middle;line-height:1.4}
-  .kh.num{margin:0 8px 0 0}
+body.kbd .kh{display:inline-block;margin-left:8px;padding:1px 6px;border:1.5px solid currentColor;border-radius:5px;font-size:.62em;opacity:.8;vertical-align:middle;line-height:1.4}
+body.kbd .kh.num{margin:0 8px 0 0}
+#keys{display:none}
+body.kbd #keys{display:block;position:absolute;left:calc(14px + var(--safe-l));bottom:calc(12px + var(--safe-b));font-size:11px;color:#fff;background:#0b1220b3;border:1px solid #ffffff33;border-radius:8px;padding:6px 10px;letter-spacing:.5px;pointer-events:none}
+body.kbd #joy-zone,body.kbd #btn-sprint,body.kbd #btn-gas,body.kbd #btn-brake{display:none!important}
+/* the contextual action becomes a bottom-centre key prompt */
+body.kbd #btn-act,body.kbd #btn-exit{position:fixed;left:0;right:0;margin:0 auto;bottom:calc(16px + var(--safe-b));width:max-content;max-width:80vw;height:auto;border-radius:12px;padding:9px 18px 9px 9px;font-size:15px;display:flex;align-items:center;gap:10px}
+body.kbd #btn-act::before,body.kbd #btn-exit::before{content:"E";display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:6px;background:#fff;color:#000;text-shadow:none;font-size:15px;box-shadow:0 2px 0 #0008}
+body.kbd #btn-act.off::before{display:none}
+body.kbd #btn-act.off{padding-left:18px}
+body.kbd #btn-exit br{display:none}
+body.kbd #btn-exit.off{display:none}
+body.kbd .gbtn.pulse{animation:pulse2 .9s infinite}
+@keyframes pulse2{50%{box-shadow:0 5px 0 #000a,0 0 0 6px #ffe60088}}
+
+/* ---------- Direction guide ---------- */
+#dist{background:#ffe600;color:#000;border:2px solid #000;border-radius:6px;padding:2px 8px;font-size:10px;letter-spacing:.5px}
+#edge-arrow{position:absolute;left:0;top:0;width:52px;height:52px;filter:drop-shadow(0 2px 3px #000a);animation:edgepulse .8s ease-in-out infinite}
+#edge-arrow svg{width:100%;height:100%;display:block}
+@keyframes edgepulse{50%{opacity:.55}}
+
+/* ---------- End screen / title extras ---------- */
+.best{font-size:13px;margin:6px 0 0;color:#cfe0ff;letter-spacing:.5px}
+.best.new{color:var(--ey);animation:pulse 1s infinite}
+.end-btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:8px}
+.end-btns .gbtn{margin-top:0;font-size:16px;padding:14px 20px}
+#retry-btn{margin-top:0}
+#best-line{font-size:13px;color:var(--ey);margin:0 0 10px;letter-spacing:.5px}
+
+/* ---------- Bigger HUD and mini-games on laptop / desktop screens ---------- */
+@media (min-width:1100px) and (min-height:680px){
+  #tl{transform:scale(1.4);transform-origin:top left}
+  #tr{transform:scale(1.4);transform-origin:top right}
+  #tc{transform:translateX(-50%) scale(1.3);transform-origin:top center}
+  .modal,.modal.wide{transform:translateX(-50%) scale(1.25);transform-origin:bottom center;max-height:calc((100vh - 200px) / 1.25)}
+  body #m-call{--cs:1.25}
+  #speech{font-size:14px}
+  .pop{font-size:28px}
+}
+@media (min-width:1600px) and (min-height:900px){
+  #tl{transform:scale(1.7)}
+  #tr{transform:scale(1.7)}
+  #tc{transform:translateX(-50%) scale(1.55)}
+  .modal,.modal.wide{transform:translateX(-50%) scale(1.45);max-height:calc((100vh - 240px) / 1.45)}
+  body #m-call{--cs:1.45}
+  body.kbd #keys{font-size:13px}
 }
