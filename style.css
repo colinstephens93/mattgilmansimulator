@@ -68,13 +68,13 @@ button{font-family:var(--font);touch-action:none;-webkit-user-select:none;user-s
 
 #speech{position:absolute;transform:translate(-50%,-100%);background:#fff;color:#000;font-size:11px;padding:5px 8px;border-radius:10px;border:2px solid #000;white-space:nowrap;max-width:70vw}
 #speech::after{content:"";position:absolute;left:50%;bottom:-8px;margin-left:-6px;border:6px solid transparent;border-top-color:#000;border-bottom:0}
-#toast{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);background:#000c;border:2px solid var(--ey);padding:8px 14px;border-radius:10px;font-size:13px;text-align:center;max-width:80vw;animation:toastin .25s}
+#toast{margin-top:4px;background:#000c;border:2px solid var(--ey);padding:7px 14px;border-radius:10px;font-size:13px;text-align:center;width:max-content;max-width:min(80vw,460px);flex:none;animation:toastin .25s}
 #popups{position:absolute;inset:0;overflow:hidden}
 .pop{position:absolute;left:50%;top:55%;font-size:22px;color:var(--ey);text-shadow:0 2px 0 #000,0 0 8px #000;animation:floatup 1.2s ease-out forwards;white-space:nowrap}
 
 /* ---------- Controls ---------- */
 #controls{position:fixed;inset:0;pointer-events:none;z-index:6}
-#joy-zone{position:absolute;left:0;bottom:0;width:48%;height:62%;pointer-events:auto;touch-action:none}
+#joy-zone{position:absolute;left:var(--safe-l);bottom:0;width:48%;height:62%;pointer-events:auto;touch-action:none}
 #joy-base{position:absolute;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;background:#ffffff22;border:3px solid #ffffff66;display:none}
 #joy-base.show{display:block}
 #joy-knob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:#ffffffcc;box-shadow:0 2px 8px #0008}
@@ -93,16 +93,17 @@ button{font-family:var(--font);touch-action:none;-webkit-user-select:none;user-s
 
 /* ---------- Modals ---------- */
 .modal{position:fixed;z-index:20;left:50%;bottom:calc(8px + var(--safe-b));transform:translateX(-50%);width:min(440px,calc(100vw - 16px));
-  background:#0e1626f2;border:3px solid #fff;border-radius:14px;overflow:hidden;box-shadow:0 8px 30px #000a;max-height:calc(100vh - 110px - var(--safe-t))}
+  background:#0e1626f2;border:3px solid #fff;border-radius:14px;overflow:hidden;box-shadow:0 8px 30px #000a;
+  display:flex;flex-direction:column;max-height:calc(100vh - 110px - var(--safe-t));max-height:calc(100dvh - 110px - var(--safe-t))}
 .modal.wide{width:min(480px,calc(100vw - 16px))}
 .titlebar{display:flex;align-items:center;gap:8px;padding:6px 10px;background:linear-gradient(#3b3f53,#272a3a);font-size:11px;border-bottom:2px solid #000}
 .titlebar.yb{background:var(--ey);color:#000}
 .titlebar .ttl{flex:1}
 .titlebar .traffic i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;background:#ff5f57}
 .titlebar .traffic i:nth-child(2){background:#febc2e}.titlebar .traffic i:nth-child(3){background:#28c840}
-.xbtn{background:#fff2;border:2px solid #fff6;border-radius:8px;color:inherit;font-size:9px;padding:4px 8px}
+.xbtn{background:#fff2;border:2px solid #fff6;border-radius:8px;color:inherit;font-size:11px;padding:0 14px;min-height:40px;min-width:84px;margin:-5px -4px}
 .titlebar.yb .xbtn{border-color:#0006;background:#0002}
-.mbody{padding:8px 10px;display:flex;flex-direction:column;gap:7px;position:relative}
+.mbody{padding:8px 10px;display:flex;flex-direction:column;gap:7px;position:relative;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;min-height:0;flex:1 1 auto}
 .prog{font-size:11px;display:flex;align-items:center;gap:8px}
 .prog .bar{flex:1}
 #cp-stage{height:104px;position:relative;overflow:hidden}
@@ -116,7 +117,7 @@ button{font-family:var(--font);touch-action:none;-webkit-user-select:none;user-s
 .card-timer i{display:block;height:100%;width:100%;background:#7c4dff}
 .actions{display:flex;gap:10px}
 .actions .gbtn{flex:1;font-size:17px;padding:14px 8px}
-.lock{position:absolute;inset:34px 0 0 0;background:#2a0006f5;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px;padding:10px;animation:blink .5s steps(2) infinite}
+.lock{position:absolute;inset:40px 0 0 0;background:#2a0006f5;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px;padding:10px;animation:blink .5s steps(2) infinite}
 .lock h3{margin:0;color:#ff5a5a;font-size:15px}
 .lock p{margin:0;font-size:11px}
 .lock .count{font-size:30px;color:var(--ey)}
@@ -141,7 +142,7 @@ button{font-family:var(--font);touch-action:none;-webkit-user-select:none;user-s
 .grp{border:2px solid #000;border-radius:8px;padding:4px 6px;font-size:10px;color:#000;text-align:center;font-family:Arial,sans-serif;font-weight:900}
 .grp small{display:block;font-weight:700}
 #cn-msg{font-size:10px;text-align:center;min-height:12px;color:var(--ey)}
-.snow{position:absolute;inset:34px 0 0;pointer-events:none;z-index:1;overflow:hidden;
+.snow{position:absolute;inset:40px 0 0;pointer-events:none;z-index:1;overflow:hidden;
   background-image:radial-gradient(2px 2px at 10% 10%,#fff,transparent),radial-gradient(2px 2px at 30% 40%,#fff,transparent),radial-gradient(3px 3px at 55% 20%,#fff,transparent),radial-gradient(2px 2px at 80% 60%,#fff,transparent),radial-gradient(2px 2px at 65% 85%,#fff,transparent),radial-gradient(3px 3px at 20% 75%,#fff,transparent);
   background-size:140px 140px;animation:snow 5s linear infinite;opacity:.7}
 #m-conn .mbody{z-index:2}
@@ -192,7 +193,7 @@ h1 span{color:var(--ey)}
 @keyframes shake{0%,100%{transform:translate(0,0)}20%{transform:translate(-5px,2px) rotate(-3deg)}40%{transform:translate(5px,-2px) rotate(3deg)}60%{transform:translate(-4px,1px)}80%{transform:translate(4px,-1px)}}
 @keyframes drip{0%{transform:translateY(0);opacity:1}100%{transform:translateY(22px);opacity:0}}
 @keyframes floatup{0%{transform:translate(-50%,0) scale(.6);opacity:0}15%{transform:translate(-50%,-10px) scale(1.15);opacity:1}100%{transform:translate(-50%,-90px) scale(1);opacity:0}}
-@keyframes toastin{from{opacity:0;transform:translate(-50%,-40%)}to{opacity:1;transform:translate(-50%,-50%)}}
+@keyframes toastin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 @keyframes slidein{from{transform:translateX(110%)}to{transform:translateX(0)}}
 @keyframes snow{to{background-position:30px 140px}}
 @keyframes stampin{from{transform:rotate(-6deg) scale(3);opacity:0}to{transform:rotate(-6deg) scale(1);opacity:1}}
@@ -206,9 +207,22 @@ h1 span{color:var(--ey)}
   #portrait{width:50px;height:50px}#meters{width:104px}
   #tc{top:calc(96px + var(--safe-t));width:min(340px,92vw)}
   #mission{font-size:11px}
-  .modal{bottom:calc(168px + var(--safe-b))}
-  .modal.wide{bottom:calc(8px + var(--safe-b))}
-  #joy-zone{height:42%;width:55%}
+  .modal,.modal.wide{bottom:calc(10px + var(--safe-b));max-height:calc(100vh - 200px - var(--safe-t));max-height:calc(100dvh - 200px - var(--safe-t))}
+  #joy-zone{height:42%;width:min(55%,calc(100% - 190px))}
+  #btns-drive{padding-top:82px}
+  #btn-exit{position:absolute;top:0;right:13px}
+  #btns-foot{flex-direction:column;align-items:flex-end}
+  #toast{font-size:12px}
+}
+@media (orientation:portrait) and (max-width:360px){
+  #mapwrap{width:64px;height:64px}
+  #scorebox{max-width:72px}#score{font-size:10px}#rpg .bar{width:40px}
+  #portrait{width:44px;height:44px}#meters{width:88px}
+  #tc{top:calc(112px + var(--safe-t))}
+  .gbtn{width:64px;height:64px;font-size:10px}
+  .gbtn.big{width:86px;height:86px}
+  #btn-act{height:86px;max-width:118px}
+  .gbtn.wide{width:auto;height:auto}
 }
 @media (orientation:landscape) and (max-height:480px){
   #mapwrap{width:84px;height:84px}
@@ -219,9 +233,15 @@ h1 span{color:var(--ey)}
   #btn-act{height:84px}
   .gbtn.wide{width:auto;height:auto}
   .titlebar{padding:4px 8px}
+  .xbtn{min-height:34px;margin:-3px -3px}
+  .lock,.snow{top:34px}
   #cp-stage{height:92px}
   .actions .gbtn{padding:10px 8px}
-  .modal{max-height:calc(100vh - 100px)}
+  .modal,.modal.wide{width:min(440px,calc(100vw - 200px));max-height:calc(100vh - 56px);max-height:calc(100dvh - 56px)}
+  .mbody{gap:5px;padding:6px 10px}
+  .bubble{min-height:0;padding:6px 10px}
+  #sc-options{gap:5px}
+  #sc-options button{padding:7px 8px}
 }
 @media (max-width:360px){
   #meters{width:96px}
@@ -230,7 +250,8 @@ h1 span{color:var(--ey)}
 
 /* ---------- Phone call event ---------- */
 #m-call{position:fixed;z-index:35;left:50%;top:46%;transform:translate(-50%,-50%);width:min(360px,calc(100vw - 24px));background:#0e1626f7;border:3px solid #7dff9a;border-radius:18px;padding:12px 14px;text-align:center;box-shadow:0 8px 30px #000b}
-#m-call.ringing{animation:shake .5s infinite}
+#m-call.ringing{animation:ringshake .5s infinite}
+@keyframes ringshake{0%,100%{transform:translate(-50%,-50%)}25%{transform:translate(calc(-50% - 4px),-50%) rotate(-2deg)}75%{transform:translate(calc(-50% + 4px),-50%) rotate(2deg)}}
 #m-call h3{margin:2px 0;font-size:14px;color:#7dff9a;letter-spacing:1px}
 #m-call .phone{font-size:34px;line-height:1}
 #m-call .who{margin:3px 0;font-size:16px}
@@ -238,3 +259,27 @@ h1 span{color:var(--ey)}
 #m-call .bubble{margin:6px 0}
 #call-btns{display:flex;gap:10px;justify-content:center;margin-top:8px}
 #call-btns .gbtn{flex:1;max-width:150px;font-size:15px;padding:12px 8px}
+
+/* ---------- Sound / pause buttons ---------- */
+#sys{display:flex;gap:6px;justify-content:flex-end;margin-top:2px}
+.sysbtn{pointer-events:auto;width:40px;height:40px;border-radius:10px;border:2px solid #ffffff88;background:#0b1220cc;color:#fff;padding:8px;display:flex;align-items:center;justify-content:center}
+.sysbtn svg{width:100%;height:100%;display:block}
+.sysbtn:active{transform:translateY(1px);background:#1b2a48}
+#btn-mute .off{display:none}
+#btn-mute.muted{color:#ff8a8a;border-color:#ff8a8a}
+#btn-mute.muted .on{display:none}#btn-mute.muted .off{display:inline}
+body.modal-open #sys{opacity:.6}
+
+/* ---------- Pause ---------- */
+#pause{position:fixed;inset:0;z-index:55;background:#0b1220d9;display:flex;align-items:center;justify-content:center;padding:calc(10px + var(--safe-t)) 10px calc(10px + var(--safe-b))}
+.pause-card{text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center}
+.pause-card h2{margin:0;font-size:40px;color:var(--ey);text-shadow:3px 3px 0 #000;letter-spacing:2px}
+.pause-card p{margin:0;font-family:Arial,sans-serif;font-weight:700;font-size:13px;color:#cfe0ff}
+.pause-card .gbtn{min-width:220px;font-size:17px;padding:14px 20px}
+
+/* ---------- Keyboard hints (mouse + keyboard devices only) ---------- */
+.kh{display:none}
+@media (hover:hover) and (pointer:fine){
+  .kh{display:inline-block;margin-left:8px;padding:1px 6px;border:1.5px solid currentColor;border-radius:5px;font-size:.62em;opacity:.8;vertical-align:middle;line-height:1.4}
+  .kh.num{margin:0 8px 0 0}
+}

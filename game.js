@@ -38,12 +38,13 @@ const IX = 2000;          // interior world offset
 /* ---------------------------- audio ------------------------------ */
 const Snd = {
   ctx: null,
+  muted: (() => { try { return localStorage.getItem('mgs-muted') === '1'; } catch (_) { return false; } })(),
   init() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state === 'suspended' && !G.paused && !document.hidden) this.ctx.resume(); return; }
     try {
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
       const c = this.ctx = new AC();
-      this.master = c.createGain(); this.master.gain.value = 0.5; this.master.connect(c.destination);
+      this.master = c.createGain(); this.master.gain.value = this.muted ? 0 : 0.5; this.master.connect(c.destination);
       // engine
       this.eng = c.createOscillator(); this.eng.type = 'sawtooth';
       const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 360;
@@ -101,7 +102,13 @@ const Snd = {
     n.forEach((f, i) => { this.tone(f, .18, 'square', .1, 0, i * .13); this.tone(f / 2, .18, 'triangle', .1, 0, i * .13); });
     this.tone(1568, .8, 'square', .1, 0, n.length * .13); this.tone(784, .8, 'triangle', .12, 0, n.length * .13);
   },
-  sad() { [392, 349, 311, 262].forEach((f, i) => this.tone(f, .3, 'triangle', .15, 0, i * .25)); }
+  sad() { [392, 349, 311, 262].forEach((f, i) => this.tone(f, .3, 'triangle', .15, 0, i * .25)); },
+  setMuted(m) {
+    this.muted = m; try { localStorage.setItem('mgs-muted', m ? '1' : '0'); } catch (_) {}
+    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : .5, this.ctx.currentTime, .02);
+  },
+  suspend() { if (this.ctx && this.ctx.state === 'running') this.ctx.suspend(); },
+  resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); }
 };
 
 /* ------------------- portrait / fallback avatar ------------------- */
@@ -659,7 +666,7 @@ const G = {
   foot: { x: -2, z: 24, h: Math.PI / 2, vx: 0, vz: 0, moving: 0 },
   done: { arrive: false, scrum: false, copilot: false, lunch: false, conn: false },
   badged: false, arriveStr: '', modal: null, transition: false, ctx: null, pose: 'idle',
-  copilotCount: 0, callAt: 560 + Math.random() * 340, date: null, dateScore: 0, lunchStage: 0, scrumActive: false, sitX: 0, ffUsed: 0, flags: {}, coolant: null, growlT: 0, speechT: 0, zone: 1, drifting: false
+  copilotCount: 0, callAt: 560 + Math.random() * 340, date: null, dateScore: 0, lunchStage: 0, scrumActive: false, sitX: 0, ffUsed: 0, flags: {}, coolant: null, growlT: 0, speechT: 0, zone: 1, drifting: false, paused: false
 };
 let camShake = 0, camSnap = true;
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
@@ -693,6 +700,7 @@ const input = { x: 0, y: 0, gas: false, brake: false, sprint: false, kx: 0, ky: 
     if (l > M_) { dx = dx / l * M_; dy = dy / l * M_; } setKnob(dx, dy); input.x = dx / M_; input.y = dy / M_; e.preventDefault();
   });
   const end = e => { if (e.pointerId !== jid) return; jid = null; input.x = input.y = 0; idle(); };
+  G.releaseStick = () => { jid = null; input.x = input.y = 0; idle(); };
   zone.addEventListener('pointerup', end); zone.addEventListener('pointercancel', end);
   window.addEventListener('resize', () => { if (jid === null) idle(); }); setTimeout(idle, 0); G.idleJoy = idle;
   const hold = (id, prop) => { const el = $(id);
@@ -704,7 +712,16 @@ const input = { x: 0, y: 0, gas: false, brake: false, sprint: false, kx: 0, ky: 
   tap('btn-act', () => doAction()); tap('btn-exit', () => doAction());
   const KM = { ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd', ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r' }; const ks = {};
   const upd = () => { input.kx = (ks.r ? 1 : 0) - (ks.l ? 1 : 0); input.ky = (ks.d ? 1 : 0) - (ks.u ? 1 : 0); input.kgas = !!ks.u; };
+  // when the window loses focus, keyup / pointerup never arrive: drop everything that is held
+  const releaseAll = () => {
+    for (const k in ks) ks[k] = false; upd(); input.kbrake = input.ksprint = false;
+    input.gas = input.brake = input.sprint = false; ['btn-gas', 'btn-brake', 'btn-sprint'].forEach(id => $(id).classList.remove('down'));
+    G.releaseStick();
+  };
+  window.addEventListener('blur', releaseAll);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
   window.addEventListener('keydown', e => {
+    if (hotkey(e)) { e.preventDefault(); return; }
     if (KM[e.code]) { ks[KM[e.code]] = true; upd(); e.preventDefault(); }
     else if (e.code === 'Space') { input.kbrake = true; e.preventDefault(); }
     else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.ksprint = true;
@@ -715,7 +732,7 @@ const input = { x: 0, y: 0, gas: false, brake: false, sprint: false, kx: 0, ky: 
   });
   document.addEventListener('gesturestart', e => e.preventDefault());
   document.addEventListener('dblclick', e => e.preventDefault());
-  document.addEventListener('touchmove', e => { if (!e.target.closest('.screen')) e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchmove', e => { if (!e.target.closest('.screen, .mbody')) e.preventDefault(); }, { passive: false });
 })();
 const stickX = () => clamp(input.x + input.kx, -1, 1), stickY = () => clamp(input.y + input.ky, -1, 1);
 
@@ -757,7 +774,10 @@ function updateCar(dt) {
   const c = G.car, modal = !!G.modal;
   let ang = c.h, fx = Math.sin(ang), fz = Math.cos(ang);
   const sx = modal ? 0 : stickX(), sy = modal ? 0 : stickY();
-  const gas = !modal && (input.gas || input.kgas), brake = !modal && (input.brake || input.kbrake);
+  // throttle: GAS button / W key = full, or push the touch stick forward for analog one-thumb driving
+  const stickThr = modal ? 0 : clamp((-input.y - .3) / .55, 0, 1);
+  const thr = modal ? 0 : Math.max(input.gas || input.kgas ? 1 : 0, stickThr);
+  const gas = thr > 0, brake = !modal && (input.brake || input.kbrake);
   let vF = c.vx * fx + c.vz * fz;
   const onRoad = isOnRoad(c.x, c.z);
   if (onRoad !== c.onRoad) { c.suspV -= 2.5; c.onRoad = onRoad; }
@@ -769,7 +789,8 @@ function updateCar(dt) {
   c.h -= c.steer * 2.35 * grounded * rev * (drifting ? 1.45 : 1) * dt;
   fx = Math.sin(c.h); fz = Math.cos(c.h); const rx = -Math.cos(c.h), rz = Math.sin(c.h);
   vF = c.vx * fx + c.vz * fz; let vR = c.vx * rx + c.vz * rz;
-  if (gas) { vF += (vF < maxF ? 82 * (1 - clamp(vF / maxF, 0, 1) * .55) : 0) * dt; }
+  if (gas) { const tgt = maxF * (.35 + .65 * thr);
+    if (vF < tgt) vF += 82 * (.4 + .6 * thr) * (1 - clamp(vF / maxF, 0, 1) * .55) * dt; else vF -= Math.min(vF - tgt, 13 * dt); }
   else if (!brake && sy < .6) { vF -= Math.sign(vF) * Math.min(Math.abs(vF), 13 * dt); }
   if (brake) { if (vF > 1) vF -= 58 * dt; else vF = Math.max(vF - 32 * dt, -13); }
   else if (!gas && sy > .6 && vF < 2) vF = Math.max(vF - 32 * dt, -13);
@@ -989,7 +1010,7 @@ function computeCtx() {
   if (best) G.ctx = { type: 'ring', label: best.label, enabled: best.enabled !== false, act: best.act, pulse: best.enabled !== false };
 }
 function doAction() {
-  if (G.mode !== 'play') return; const c = G.ctx; if (!c || G.transition) return;
+  if (G.mode !== 'play' || G.paused) return; const c = G.ctx; if (!c || G.transition) return;
   if (!c.enabled) { Snd.bad(); toast(c.type === 'exit' ? 'SLOW DOWN TO EXIT' : c.label, 1400); return; }
   Snd.click();
   if (c.type === 'exit') exitCar(); else if (c.type === 'enterCar') enterCar(); else if (c.type === 'enterEY') enterOffice(); else if (c.type === 'ring') c.act();
@@ -1109,7 +1130,8 @@ function scrumShow() {
   $('sc-round').textContent = 'ROUND ' + (sc.round + 1) + '/3'; $('sc-who').textContent = r.who; $('sc-text').textContent = '"' + r.say + '"';
   $('sc-lives').textContent = 'PATIENCE: ' + '●'.repeat(3 - sc.strikes) + '○'.repeat(sc.strikes);
   const opts = [{ t: r.ok, ok: true }, { t: r.bad[0] }, { t: r.bad[1] }].sort(() => Math.random() - .5), box_ = $('sc-options'); box_.innerHTML = '';
-  opts.forEach(o => { const b = document.createElement('button'); b.textContent = o.t; b.addEventListener('pointerdown', e => { e.preventDefault(); scrumPick(o.ok, b); }); box_.appendChild(b); });
+  opts.forEach((o, i) => { const b = document.createElement('button'); b.innerHTML = '<span class="kh num">' + (i + 1) + '</span>'; b.appendChild(document.createTextNode(o.t));
+    b._pick = () => scrumPick(o.ok, b); b.addEventListener('pointerdown', e => { e.preventDefault(); b._pick(); }); box_.appendChild(b); });
 }
 function scrumPick(ok, btn) {
   if (sc.busy) return; Snd.click();
@@ -1136,12 +1158,13 @@ const LU = [
   { title: 'BREAKROOM TABLE', text: 'Consume the macros. All of them.', btn: 'CONSUME MACROS', bar: true }
 ];
 function lunchOpenUI() {
-  const s = LU[G.lunchStage]; $('lu-title').textContent = s.title; $('lu-text').textContent = s.text; $('lu-btn').textContent = s.btn;
+  const s = LU[G.lunchStage]; $('lu-title').textContent = s.title; $('lu-text').textContent = s.text; $('lu-btn-t').textContent = s.btn;
   $('lu-fill').parentElement.style.visibility = s.bar ? 'visible' : 'hidden'; lu.heat = lu.eat = 0; $('lu-fill').style.width = '0%';
   if (G.lunchStage === 2) { G.sitting = true; G.foot.x = 20; G.foot.z = 9.7; G.foot.h = 0; G.foot.vx = G.foot.vz = 0; G.pose = 'eat'; }
 }
-$('lu-btn').addEventListener('pointerdown', e => {
-  e.preventDefault(); if (G.modal !== 'lunch') return; Snd.click();
+$('lu-btn').addEventListener('pointerdown', e => { e.preventDefault(); luPress(); });
+function luPress() {
+  if (G.modal !== 'lunch') return; Snd.click();
   if (G.lunchStage === 0) { G.lunchStage = 1; popup('MEAL PREP ACQUIRED', '#ffe600'); closeModal(); toast('GOT THE MEAL PREP. WALK TO THE MICROWAVE.', 2400); }
   else if (G.lunchStage === 1) {
     lu.heat = Math.min(100, lu.heat + 6); $('lu-fill').style.width = lu.heat + '%'; Snd.tone(300 + lu.heat * 5, .05, 'sawtooth', .05);
@@ -1151,9 +1174,9 @@ $('lu-btn').addEventListener('pointerdown', e => {
     G.hunger = Math.min(100, Math.max(G.hunger, lu.eat));
     if (lu.eat >= 100) { G.lunchStage = 3; G.done.lunch = true; G.hunger = 100; G.buff = true; addScore(1000, 'obj'); $('portrait').classList.add('gold'); popup('CLEAN BULK UNLOCKED +1000', '#ffd23a'); Snd.coin(); Snd.ding(); closeModal(); toast('MANDATORY BEEF & RICE: CONSUMED. CLEAN BULK ACTIVE!', 3000); }
   }
-});
+}
 $('lu-close').addEventListener('pointerdown', e => { e.preventDefault(); closeModal(); });
-setInterval(() => { if (G.modal === 'lunch' && G.lunchStage === 1 && lu.heat < 100) { lu.heat = Math.max(0, lu.heat - 3); $('lu-fill').style.width = lu.heat + '%'; } }, 250);
+setInterval(() => { if (!G.paused && G.modal === 'lunch' && G.lunchStage === 1 && lu.heat < 100) { lu.heat = Math.max(0, lu.heat - 3); $('lu-fill').style.width = lu.heat + '%'; } }, 250);
 
 /* ---- EY Christmas Connections ---- */
 const CGROUPS = [
@@ -1190,29 +1213,45 @@ $('cn-close').addEventListener('pointerdown', e => { e.preventDefault(); closeMo
 
 
 /* ---- Random event: a call from Ashlyn at RailHouse Tavern ---- */
-let ringTimer = null;
+const call = { state: null, t: 0, ringT: 0, hideT: 0 };   // state: 'ringing' -> 'asking' -> 'done'
+const CALL_MISS_AFTER = 20;                                 // real seconds of ringing before it goes to voicemail
 function callUI(html, buttons) {
   const box_ = $('m-call'); box_.classList.remove('hidden');
   $('call-body').innerHTML = html; const bx = $('call-btns'); bx.innerHTML = '';
-  buttons.forEach(b => { const el = document.createElement('button'); el.className = 'gbtn wide ' + b.cls; el.textContent = b.t; el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); b.fn(); }); bx.appendChild(el); });
+  buttons.forEach(b => { const el = document.createElement('button'); el.className = 'gbtn wide ' + b.cls; el.innerHTML = b.t + (b.k ? '<span class="kh">' + b.k + '</span>' : '');
+    el._fn = b.fn; el.dataset.key = b.k || ''; el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); b.fn(); }); bx.appendChild(el); });
 }
+function ringTone() { Snd.tone(1320, .12, 'square', .1); Snd.tone(990, .12, 'square', .1, 0, .16); Snd.tone(1320, .12, 'square', .1, 0, .5); Snd.tone(990, .12, 'square', .1, 0, .66); }
 function startCall() {
-  const ring = () => { Snd.tone(1320, .12, 'square', .1); Snd.tone(990, .12, 'square', .1, 0, .16); Snd.tone(1320, .12, 'square', .1, 0, .5); Snd.tone(990, .12, 'square', .1, 0, .66); };
-  ring(); ringTimer = setInterval(ring, 1800);
-  callUI('<div class="phone">&#9742;</div><h3>INCOMING CALL</h3><p class="who">Ashlyn</p><p class="sub">RailHouse Tavern</p>', [{ t: 'ANSWER', cls: 'green', fn: callAnswer }]);
+  call.state = 'ringing'; call.t = 0; call.ringT = 0; ringTone();
+  callUI('<div class="phone">&#9742;</div><h3>INCOMING CALL</h3><p class="who">Ashlyn</p><p class="sub">RailHouse Tavern</p>',
+    [{ t: 'DECLINE', cls: 'red', k: 'N', fn: callVoicemail }, { t: 'ANSWER', cls: 'green', k: 'Y', fn: callAnswer }]);
   $('m-call').classList.add('ringing');
 }
+function updateCall(dt) {
+  if (call.hideT > 0) { call.hideT -= dt; if (call.hideT <= 0) $('m-call').classList.add('hidden'); }
+  if (call.state !== 'ringing') return;
+  call.t += dt; call.ringT += dt; if (call.ringT >= 1.8) { call.ringT = 0; ringTone(); }
+  if (call.t >= CALL_MISS_AFTER) callVoicemail(true);
+}
 function callAnswer() {
-  clearInterval(ringTimer); ringTimer = null; $('m-call').classList.remove('ringing'); Snd.click();
+  if (call.state !== 'ringing') return; call.state = 'asking'; $('m-call').classList.remove('ringing'); Snd.click();
   callUI('<p class="who">Ashlyn &middot; RailHouse Tavern</p><div class="bubble"><p>"Hey Matt, it\'s Ashlyn from RailHouse Tavern! I was wondering... would you want to go out on a date with me?"</p></div>',
-    [{ t: 'DECLINE', cls: 'red', fn: () => callChoice(false) }, { t: 'ACCEPT', cls: 'green', fn: () => callChoice(true) }]);
+    [{ t: 'DECLINE', cls: 'red', k: 'N', fn: () => callChoice(false) }, { t: 'ACCEPT', cls: 'green', k: 'Y', fn: () => callChoice(true) }]);
+}
+function callVoicemail(missed) {
+  if (call.state !== 'ringing') return; call.state = 'done'; $('m-call').classList.remove('ringing'); Snd.click();
+  G.date = 'missed'; G.dateScore = 0;
+  callUI('<div class="phone">&#9742;</div><h3>' + (missed === true ? 'MISSED CALL' : 'SENT TO VOICEMAIL') + '</h3><p class="who">Ashlyn</p><p class="sub">RailHouse Tavern. Maybe another time.</p>', []);
+  call.hideT = 2.2;
 }
 function callChoice(yes) {
+  if (call.state !== 'asking') return; call.state = 'done';
   G.date = yes ? 'yes' : 'no'; G.dateScore = yes ? 300 : 150; addScore(G.dateScore, 'other'); Snd.good();
   callUI(yes ? '<p class="who">Matt</p><div class="bubble"><p>"Absolutely. I\'d love to."</p></div><p class="sub">Ashlyn: "Great, it\'s a date!"</p>'
              : '<p class="who">Matt</p><div class="bubble"><p>"Thanks so much for asking, but I\'m going to have to pass. Take care!"</p></div><p class="sub">Ashlyn: "No worries, you too!"</p>', []);
   popup(yes ? 'DATE WITH ASHLYN: ACCEPTED +300' : 'POLITELY DECLINED +150', yes ? '#ff9ad5' : '#ffe600');
-  setTimeout(() => $('m-call').classList.add('hidden'), 3000);
+  call.hideT = 3;
 }
 
 /* ============================ FAST FORWARD ============================ */
@@ -1222,10 +1261,11 @@ function ffTarget() {
   const c = []; if (!G.done.scrum && G.gm < T_SCRUM_ALERT) c.push(T_SCRUM_ALERT); if (!G.done.lunch && G.gm < T_LUNCH) c.push(T_LUNCH); if (!G.done.conn && G.gm < T_CONN) c.push(T_CONN);
   return c.length ? Math.min(...c) : null;
 }
-$('ff-btn').addEventListener('pointerdown', e => {
-  e.preventDefault(); const t = ffTarget(); if (t == null) return; const bonus = Math.round((t - G.gm) * 3); G.gm = t; G.ffUsed++; addScore(bonus, 'time');
+$('ff-btn').addEventListener('pointerdown', e => { e.preventDefault(); fastForward(); });
+function fastForward() {
+  const t = ffTarget(); if (t == null) return; const bonus = Math.round((t - G.gm) * 3); G.gm = t; G.ffUsed++; addScore(bonus, 'time');
   popup('FAST-FORWARD +' + bonus, '#ffe600'); Snd.ding(); toast('FAST-FORWARDED TO ' + fmtShort(t), 1800);
-});
+}
 
 /* ============================ END STATES ============================ */
 function bust(reason, sub) { if (G.mode !== 'play') return; finish('bust', reason, sub); }
@@ -1234,10 +1274,11 @@ function win() {
   finish(G.score >= 5000 ? 'S' : G.score >= 3000 ? 'A' : 'B');
 }
 function finish(kind, reason, sub) {
-  G.mode = 'end'; closeModal(); Snd.engine(false); Snd.screech(false); document.body.classList.remove('modal-open');
+  G.mode = 'end'; G.paused = false; $('pause').classList.add('hidden'); closeModal(); Snd.engine(false);
+  call.state = 'done'; $('m-call').classList.add('hidden'); $('m-call').classList.remove('ringing'); Snd.screech(false); document.body.classList.remove('modal-open');
   $('hud').classList.add('hidden'); $('controls').classList.add('hidden'); $('speech').classList.add('hidden'); $('toast').classList.add('hidden');
   const rows = [['Core objectives', G.bd.obj], ['Arrival bonus (' + (G.arriveStr || 'never') + ')', G.bd.arrive], ['Time remaining / fast-forward', G.bd.time], ['Collectibles (' + G.counts.collect + ')', G.bd.collect], ['Traffic cones (' + G.counts.cones + ')', G.bd.cones], ['Capitol drifts (' + G.counts.drifts + ')', G.bd.drift], ['Copilot reviews & connections', G.bd.other - G.dateScore]];
-  if (G.date) rows.push(['Ashlyn (RailHouse Tavern): ' + (G.date === 'yes' ? 'date accepted' : 'politely declined'), G.dateScore]);
+  if (G.date) rows.push(['Ashlyn (RailHouse Tavern): ' + ({ yes: 'date accepted', no: 'politely declined', missed: 'went to voicemail' })[G.date], G.dateScore]);
   const table = '<table class="sum">' + rows.map(r => '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td></tr>').join('') + '<tr class="tot"><td>TOTAL</td><td>' + G.score + '</td></tr></table>';
   const retry = '<button id="retry-btn" class="gbtn green wide">ONE-TAP RETRY</button>';
   let h = '';
@@ -1394,7 +1435,7 @@ function update(dt) {
     updateFoot(dt); updateCones(dt);
   }
   updateCollectibles(dt);
-  cpUpdate(dt); scrumUpdate(dt);
+  cpUpdate(dt); scrumUpdate(dt); updateCall(dt);
   if (camShake > 0) camShake = Math.max(0, camShake - dt * 2.5);
 
   // rings & arrow
@@ -1434,6 +1475,53 @@ function updateCamera(dt, title) {
   camera.lookAt(camLook); camera.fov = lerp(camera.fov, fov, damp(4, dt)); camera.updateProjectionMatrix();
 }
 
+/* ============================ PAUSE / MUTE / HOTKEYS ============================ */
+function setPaused(on) {
+  if (G.mode !== 'play' || G.paused === on) return;
+  G.paused = on; $('pause').classList.toggle('hidden', !on);
+  if (on) Snd.suspend(); else { Snd.resume(); last = performance.now(); }
+}
+function syncMuteUI() {
+  $('btn-mute').classList.toggle('muted', Snd.muted); $('btn-mute').setAttribute('aria-label', Snd.muted ? 'Unmute sound' : 'Mute sound');
+  $('pause-mute').textContent = 'SOUND: ' + (Snd.muted ? 'OFF' : 'ON');
+}
+function toggleMute() { Snd.init(); Snd.setMuted(!Snd.muted); syncMuteUI(); }
+syncMuteUI();
+$('btn-mute').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); toggleMute(); });
+$('pause-mute').addEventListener('pointerdown', e => { e.preventDefault(); toggleMute(); });
+$('btn-pause').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); setPaused(true); });
+$('resume-btn').addEventListener('pointerdown', e => { e.preventDefault(); setPaused(false); });
+// leaving the app / tab: stop the clock and silence the engine and ringtone
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (G.mode === 'play') setPaused(true); Snd.suspend(); }
+  else if (!G.paused) Snd.resume();
+});
+
+// keyboard shortcuts for the mini-games and system actions; returns true when the key was used
+const SCRUM_KEYS = { Digit1: 0, Digit2: 1, Digit3: 2, Numpad1: 0, Numpad2: 1, Numpad3: 2 };
+function hotkey(e) {
+  const c = e.code;
+  if (c === 'KeyM') { if (!e.repeat) toggleMute(); return true; }
+  if (G.mode !== 'play') return false;
+  if (G.paused) { if (!e.repeat && (c === 'KeyP' || c === 'Escape' || c === 'Enter' || c === 'Space')) setPaused(false); return true; }
+  if (c === 'KeyP') { if (!e.repeat) setPaused(true); return true; }
+  if ((call.state === 'ringing' || call.state === 'asking') && (c === 'KeyY' || c === 'KeyN')) {
+    if (!e.repeat) { const b = [...$('call-btns').children].find(el => el.dataset.key === (c === 'KeyY' ? 'Y' : 'N')); if (b) b._fn(); }
+    return true;
+  }
+  if (G.modal) {
+    const m = G.modal;
+    if (c === 'Escape') { if (!e.repeat && m !== 'scrum') { Snd.click(); closeModal(); } return true; }
+    if (m === 'copilot' && (c === 'ArrowLeft' || c === 'KeyA' || c === 'ArrowRight' || c === 'KeyD')) { if (!e.repeat) cpAnswer(c === 'ArrowRight' || c === 'KeyD'); return true; }
+    if (m === 'scrum' && c in SCRUM_KEYS) { const b = $('sc-options').children[SCRUM_KEYS[c]]; if (b && !e.repeat) b._pick(); return true; }
+    if (m === 'lunch' && (c === 'Space' || c === 'Enter' || c === 'KeyE')) { if (!e.repeat) luPress(); return true; }
+    return false;
+  }
+  if (c === 'Escape') { if (!e.repeat) setPaused(true); return true; }
+  if (c === 'KeyF') { if (!e.repeat) fastForward(); return true; }
+  return false;
+}
+
 /* ============================ START / LOOP ============================ */
 function resize() {
   const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
@@ -1453,6 +1541,7 @@ let last = performance.now(), mmT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (G.mode === 'play' && G.paused) { renderer.render(scene, camera); return; }
   if (G.mode === 'play') {
     update(dt);
     if (G.mode === 'play') {
@@ -1476,7 +1565,7 @@ buildExterior(); buildCones(); buildCollectibles(); buildTraffic(); buildInterio
 camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; camry.userData.driver.visible = false;
 matt.position.set(G.foot.x, 0, G.foot.z); matt.rotation.y = G.foot.h;
 resize(); camSnap = true;
-window.MGS = { G, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget };   // debug hook
+window.MGS = { G, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp };   // debug hook
 requestAnimationFrame(frame);
 try { if (sessionStorage.getItem('mgs-retry') === '1') { sessionStorage.removeItem('mgs-retry'); startGame(); } } catch (_) {}
 })();

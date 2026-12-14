@@ -22,16 +22,25 @@ Pure static client-side app. No build step, no backend.
 | | Touch | Desktop |
 |---|---|---|
 | Move / steer | Dynamic joystick (bottom-left) | WASD / arrows |
-| Drive | GAS (green), BRAKE / DRIFT (red), EXIT CAR (blue) | W gas, Space brake/drift, E exit |
+| Drive | Push the stick forward or hold GAS (green), BRAKE / DRIFT (red), EXIT CAR | W gas, Space brake/drift, E exit |
 | On foot | SPRINT (yellow), INTERACT (green, label changes by ring) | Shift sprint, E interact |
+| Copilot review | REJECT / APPROVE | Left arrow or A / Right arrow or D |
+| Standup | Tap an answer | 1 / 2 / 3 |
+| Microwave and eating | Mash the button | Space |
+| Leave the laptop or breakroom | STEP AWAY / BACK | Esc |
+| Phone call | Buttons on the call card | Y answer or accept, N decline |
+| Fast-forward | FAST-FORWARD button | F |
+| Pause / mute | Pause and speaker buttons (top-right) | P or Esc / M |
 
-While driving, the stick's horizontal axis steers; pulling down while nearly stopped reverses.
+While driving, the stick's horizontal axis steers and pushing it forward is an analog throttle, so you can drive one-thumbed (GAS still gives full throttle). Pulling down while nearly stopped reverses.
+
+The game pauses itself and silences all audio when you switch apps or tabs, and stays paused until you tap RESUME. Mute is remembered between visits. Keyboard hints appear on the mini-game buttons only on devices with a mouse.
 
 There are no fail states: nothing in the game busts Matt or ends the run early. Missing a window only costs bonus points, and the game ends when all five objectives are done.
 
 ## Random event
 
-Sometime between roughly 9:20 AM and 3:10 PM (once Matt has badged in) Ashlyn from RailHouse Tavern calls and asks him out. He can accept (+300) or politely decline (+150). Either answer is fine, and it never affects whether you can finish the day.
+Sometime between roughly 9:20 AM and 3:10 PM (once Matt has badged in) Ashlyn from RailHouse Tavern calls and asks him out. He can answer and accept (+300) or politely decline (+150). Declining the ringing call, or letting it ring for 20 seconds, sends it to voicemail (no points). None of it affects whether you can finish the day.
 
 ## Workday timeline
 

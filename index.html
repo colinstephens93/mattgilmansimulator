@@ -33,6 +33,7 @@
     <div id="chips">
       <span data-k="arrive">ARRIVE</span><span data-k="copilot">COPILOT</span><span data-k="scrum">SCRUM</span><span data-k="lunch">LUNCH</span><span data-k="conn">CONNECT</span>
     </div>
+    <div id="toast" class="hidden"></div>
     <button id="ff-btn" class="hidden"></button>
   </div>
 
@@ -45,11 +46,14 @@
     <div id="meters">
       <div class="meter"><label>COPILOT TOKENS <b id="token-val">0%</b></label><div class="bar token"><i id="token-fill"></i></div></div>
       <div class="meter"><label><span class="bowl"></span>HUNGER <b id="hunger-val">100%</b></label><div class="bar hunger"><i id="hunger-fill"></i></div></div>
+      <div id="sys">
+        <button id="btn-mute" class="sysbtn" aria-label="Mute sound"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/><path class="off" d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+        <button id="btn-pause" class="sysbtn" aria-label="Pause"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg></button>
+      </div>
     </div>
   </div>
 
   <div id="speech" class="hidden"></div>
-  <div id="toast" class="hidden"></div>
   <div id="popups"></div>
 </div>
 
@@ -73,7 +77,7 @@
   <div class="mbody">
     <div class="prog">APPROVED <b id="cp-count">0</b><span>/10</span><div class="bar"><i id="cp-fill"></i></div></div>
     <div id="cp-stage"><div id="cp-card" class="card hidden"><div id="cp-title" class="card-title"></div><pre id="cp-diff" class="diff"></pre><div class="card-timer"><i id="cp-timer"></i></div></div></div>
-    <div class="actions"><button id="cp-reject" class="gbtn red wide">REJECT &#10005;</button><button id="cp-approve" class="gbtn green wide">APPROVE &#10003;</button></div>
+    <div class="actions"><button id="cp-reject" class="gbtn red wide">REJECT &#10005;<span class="kh">&larr; / A</span></button><button id="cp-approve" class="gbtn green wide">APPROVE &#10003;<span class="kh">&rarr; / D</span></button></div>
   </div>
   <div id="cp-lock" class="lock hidden"></div>
 </div>
@@ -105,11 +109,20 @@
   <div class="mbody">
     <p id="lu-text"></p>
     <div class="bar heat"><i id="lu-fill"></i></div>
-    <button id="lu-btn" class="gbtn green wide">GRAB MEAL PREP</button>
+    <button id="lu-btn" class="gbtn green wide"><span id="lu-btn-t">GRAB MEAL PREP</span><span class="kh">SPACE</span></button>
   </div>
 </div>
 
 <div id="m-call" class="hidden"><div id="call-body"></div><div id="call-btns"></div></div>
+
+<div id="pause" class="hidden">
+  <div class="pause-card">
+    <h2>PAUSED</h2>
+    <p>The clock is stopped. Take your time.</p>
+    <button id="resume-btn" class="gbtn green wide">RESUME<span class="kh">P / ESC</span></button>
+    <button id="pause-mute" class="gbtn blue wide">SOUND: ON</button>
+  </div>
+</div>
 
 <div id="fade"></div>
 <canvas id="confetti" class="hidden"></canvas>
@@ -121,12 +134,12 @@
     <h1>MATT GILMAN<br><span>SIMULATOR</span></h1>
     <p class="tag">Tallahassee, FL &middot; 7:30 AM &middot; Be at 210 E College Ave by 8:30 (you get about 3 minutes).</p>
     <ul class="how">
-      <li><b>Drive:</b> stick to steer, hold GAS, BRAKE to drift</li>
+      <li><b>Drive:</b> stick to steer, push it forward (or hold GAS) to go, BRAKE to drift</li>
       <li><b>Walk:</b> stick to move, SPRINT to hurry, INTERACT near glowing rings</li>
       <li><b>Survive:</b> keep Copilot tokens under 100% and never skip the beef and rice</li>
     </ul>
     <button id="start-btn" class="gbtn green wide">TAP TO CLOCK IN</button>
-    <p class="small">Desktop: WASD / arrows move &middot; W gas &middot; Space brake &middot; Shift sprint &middot; E interact/exit</p>
+    <p class="small">Desktop: WASD / arrows move &middot; W gas &middot; Space brake &middot; Shift sprint &middot; E interact/exit &middot; P or Esc pause &middot; M mute &middot; F fast-forward</p>
   </div>
 </div>
 
