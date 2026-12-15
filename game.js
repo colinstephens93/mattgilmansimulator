@@ -23,6 +23,26 @@ function fmtClock(gm) {
 }
 const fmtShort = gm => fmtClock(gm).replace(/^0/, '');
 const pad4 = n => String(Math.max(0, Math.floor(n))).padStart(4, '0');
+const fmtSecs = s => Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0');
+
+/* ----- saved data (localStorage can be unavailable in private modes: fall back quietly) ----- */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
+};
+const SET = Object.assign({ vol: 75, steer: 1, lefty: false, bigbtn: false, ghost: true, shake: true }, store.get('mgs-settings', {}));
+const saveSettings = () => store.set('mgs-settings', SET);
+
+/* ----- seeded randomness: a Daily Shift uses the date as its seed so everyone gets the same day ----- */
+function mkRng(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const dayLabel = k => new Date(k + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
+const shuffled = (arr, rng) => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const RUN = { mode: null, key: null, rng: Math.random, cpRng: Math.random };
 
 /* ----- game clock constants (minutes since midnight) ----- */
 const QUOTA = 10;         // Copilot approvals required
@@ -45,7 +65,7 @@ const Snd = {
     try {
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
       const c = this.ctx = new AC();
-      this.master = c.createGain(); this.master.gain.value = this.muted ? 0 : 0.5; this.master.connect(c.destination);
+      this.master = c.createGain(); this.master.gain.value = this.level(); this.master.connect(c.destination);
       // engine
       this.eng = c.createOscillator(); this.eng.type = 'sawtooth';
       const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 360;
@@ -104,10 +124,13 @@ const Snd = {
     this.tone(1568, .8, 'square', .1, 0, n.length * .13); this.tone(784, .8, 'triangle', .12, 0, n.length * .13);
   },
   sad() { [392, 349, 311, 262].forEach((f, i) => this.tone(f, .3, 'triangle', .15, 0, i * .25)); },
+  level() { return this.muted ? 0 : .65 * SET.vol / 100; },
+  applyLevel() { if (this.master) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, .02); },
   setMuted(m) {
     this.muted = m; try { localStorage.setItem('mgs-muted', m ? '1' : '0'); } catch (_) {}
-    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : .5, this.ctx.currentTime, .02);
+    this.applyLevel();
   },
+  unlock() { [784, 988, 1319].forEach((f, i) => this.tone(f, .16, 'triangle', .12, 0, i * .09)); },
   suspend() { if (this.ctx && this.ctx.state === 'running') this.ctx.suspend(); },
   resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); }
 };
@@ -159,8 +182,34 @@ const SKY = 0x9fd8f5;
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 140, 520);
 const camera = new THREE.PerspectiveCamera(55, 1, 0.5, 900);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x8aa07a, 0.85));
+const hemi = new THREE.HemisphereLight(0xffffff, 0x8aa07a, 0.85); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2d6, 0.9); sun.position.set(-60, 120, 80); scene.add(sun);
+
+/* ----- time of day: sunrise on the commute, golden afternoon, dusk and night for the date ----- */
+const SKY_KEYS = [   // [game minute, sky, hemisphere light, sun light, sun colour]
+  [450, 0xf4c3a0, .74, .68, 0xffbf8a], [480, 0xbfdcef, .82, .84, 0xffe4c0], [510, SKY, .85, .9, 0xfff2d6],
+  [900, SKY, .85, .9, 0xfff2d6], [980, 0xf3cf98, .82, .86, 0xffd59a], [1020, 0xf29b6c, .72, .7, 0xff9d62],
+  [1045, 0x8a5f8e, .56, .42, 0xd98f8f], [1070, 0x2a3760, .42, .22, 0x8fa0d8], [1100, 0x131a35, .36, .14, 0x7f90c8]
+];
+const skyCol = new THREE.Color(), _ca = new THREE.Color(), _cb = new THREE.Color();
+let winMat = null;   // office windows (interior), tinted with the sky
+function skyAt(gm) {
+  let i = 0; while (i < SKY_KEYS.length - 2 && gm > SKY_KEYS[i + 1][0]) i++;
+  const a = SKY_KEYS[i], b = SKY_KEYS[i + 1], t = clamp((gm - a[0]) / (b[0] - a[0]), 0, 1);
+  skyCol.copy(_ca.setHex(a[1])).lerp(_cb.setHex(b[1]), t);
+  return { t, a, b, night: clamp((gm - 1035) / 50, 0, 1) };
+}
+function updateSky(gm) {
+  const s = skyAt(gm);
+  hemi.intensity = lerp(s.a[2], s.b[2], s.t); sun.intensity = lerp(s.a[3], s.b[3], s.t);
+  sun.color.copy(_ca.setHex(s.a[4])).lerp(_cb.setHex(s.b[4]), s.t);
+  if (G.loc === 'ext') {
+    if (!scene.fog) scene.fog = new THREE.Fog(SKY, 140, 520);
+    if (!(scene.background && scene.background.isColor)) scene.background = new THREE.Color();
+    scene.background.copy(skyCol); scene.fog.color.copy(skyCol);
+  } else if (winMat) winMat.color.copy(skyCol).lerp(_ca.setHex(0xffffff), .25);
+  return s.night;
+}
 
 const gradTex = (() => {
   const t = new THREE.DataTexture(new Uint8Array([120, 190, 255]), 3, 1, THREE.LuminanceFormat);
@@ -280,7 +329,11 @@ function buildCamry() {
   const tor = new THREE.Mesh(new THREE.TorusGeometry(.38, .07, 6, 14), M(0x111111)); wheelS.add(tor);
   const sh = new THREE.Mesh(new THREE.CircleGeometry(1, 16), BM(0x000000, { transparent: true, opacity: .35 }));
   sh.rotation.x = -Math.PI / 2; sh.scale.set(2.2, 4.2, 1); sh.position.y = .06; g.add(sh);
-  g.userData = { body, hood, bumper, wheels, wheelS, tailM, headM, driver };
+  // headlight pool on the road (unlit additive decal: no real light, so no shader cost)
+  const beamTex = textTex(64, 128, (x, w, h) => { const gr = x.createLinearGradient(0, h, 0, 0); gr.addColorStop(0, 'rgba(255,240,190,.9)'); gr.addColorStop(1, 'rgba(255,240,190,0)'); x.fillStyle = gr; x.beginPath(); x.moveTo(w * .3, h); x.lineTo(w * .7, h); x.lineTo(w, 0); x.lineTo(0, 0); x.closePath(); x.fill(); });
+  const beam = new THREE.Mesh(new THREE.PlaneGeometry(9, 20), new THREE.MeshBasicMaterial({ map: beamTex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+  beam.rotation.x = -Math.PI / 2; beam.position.set(0, .2, 13.4); beam.visible = false; g.add(beam);
+  g.userData = { body, hood, bumper, wheels, wheelS, tailM, headM, driver, beam };
   mergeStatic(body, new Set([hood, bumper, driver, wheelS]), 1e6); mergeStatic(driver, new Set(), 1e6); mergeStatic(bumper, new Set(), 1e6);
   return g;
 }
@@ -340,6 +393,7 @@ const PARK = { x0: 206, x1: 436, z0: -276, z1: -6 };
 const ZONE = { x: 255, z: -564.5, w: 16, d: 7 };          // yellow parking zone
 const EY = { x0: 230, x1: 280, z0: -600, z1: -574, doorX: 255 };
 const DOOR_RING = { x: 255, z: -571.5, r: 5 };
+const TAV = { x: 330, z: -302, w: 24, d: 14, zx: 330, zz: -283.5, zw: 16, zd: 7, door: { x: 330, z: -292.2, r: 4.5 } };   // RailHouse Tavern (evening date)
 
 function segDist(px, pz, a, b) {
   const abx = b[0] - a[0], abz = b[1] - a[1]; let t = ((px - a[0]) * abx + (pz - a[1]) * abz) / (abx * abx + abz * abz);
@@ -503,6 +557,15 @@ function buildExterior() {
   for (let x = 216; x <= 410; x += 10.5) { if (Math.abs(x - 330) < 12) continue; const c = buildSedan(pcol[Math.floor(x) % 6]); c.position.set(x, 0, -547.5); c.rotation.y = .55; ext.add(c); addSolid(extC, x, -547.5, 3.6, 5.4); }
   for (let x = 296; x <= 420; x += 10.5) { const c = buildSedan(pcol[Math.floor(x + 2) % 6]); c.position.set(x, 0, -571); c.rotation.y = Math.PI - .55; ext.add(c); addSolid(extC, x, -571, 3.6, 5.4); }
 
+  /* ---------- RailHouse Tavern (evening date) ---------- */
+  addBuilding(TAV.x, TAV.z, TAV.w, TAV.d, 9, 0x6e3a26, { kind: 'brick', roofColor: 0x3a2a22 });
+  const tf = TAV.z + TAV.d / 2;   // front wall
+  const tsg = labelPlane('RAILHOUSE', 16, 4.2, '#1d120c', '#ffcf6b', 'TAVERN  -  EST. TALLAHASSEE'); tsg.position.set(TAV.x, 6.6, tf + .12); ext.add(tsg);
+  [-8, 8].forEach(dx => ext.add(at(box(5, 2.6, .2, BM(0xffc561)), TAV.x + dx, 2.6, tf + .1)));   // warm windows
+  ext.add(at(box(3, 3.8, .2, BM(0x3a2418)), TAV.x, 1.9, tf + .1));
+  const awn = box(TAV.w + .6, .3, 2.6, 0x1f5c3a); awn.position.set(TAV.x, 4.4, tf + 1.2); awn.rotation.x = .25; ext.add(awn);
+  [-10.5, 10.5].forEach(dx => { ext.add(at(cyl(.12, .12, 3.4, 6, 0x222222), TAV.x + dx, 1.7, tf + 2.2)); ext.add(at(ball(.45, BM(0xffe2a0), 8, 6), TAV.x + dx, 3.6, tf + 2.2)); });
+
   /* ---------- ZONE 4: EY office (210 E College Ave) ---------- */
   const eyw = EY.x1 - EY.x0, eyd = EY.z1 - EY.z0;
   const eyb = new THREE.Mesh(new THREE.BoxGeometry(eyw, 15, Math.abs(eyd)), [facadeMat('brick', 0xc9714f, 7, 3), facadeMat('brick', 0xc9714f, 7, 3), M(0x555560), M(0x555560), facadeMat('brick', 0xc9714f, 7, 3), facadeMat('brick', 0xc9714f, 7, 3)]);
@@ -523,6 +586,12 @@ function buildExterior() {
   zoneMesh.rotation.x = -Math.PI / 2; zoneMesh.position.set(ZONE.x, .2, ZONE.z); ext.add(zoneMesh);
   doorRing = new THREE.Mesh(new THREE.RingGeometry(3.2, 4.2, 28), new THREE.MeshBasicMaterial({ color: 0xffe600, transparent: true, opacity: .8, side: THREE.DoubleSide }));
   doorRing.rotation.x = -Math.PI / 2; doorRing.position.set(DOOR_RING.x, .25, DOOR_RING.z); ext.add(doorRing);
+  const tzt = textTex(256, 128, (x, W, H) => { x.fillStyle = '#ff7ac8'; x.fillRect(0, 0, W, H); x.strokeStyle = '#111'; x.lineWidth = 8; x.strokeRect(4, 4, W - 8, H - 8);
+    x.fillStyle = '#111'; x.font = '900 40px Arial Black,Arial'; x.textAlign = 'center'; x.fillText('RAILHOUSE', W / 2, 60); x.font = '800 20px Arial'; x.fillText('DATE NIGHT PARKING', W / 2, 98); });
+  tavZone = new THREE.Mesh(new THREE.PlaneGeometry(TAV.zw, TAV.zd), new THREE.MeshBasicMaterial({ map: tzt, transparent: true, opacity: .7 }));
+  tavZone.rotation.x = -Math.PI / 2; tavZone.position.set(TAV.zx, .2, TAV.zz); tavZone.visible = false; ext.add(tavZone);
+  tavRing = new THREE.Mesh(new THREE.RingGeometry(3, 3.9, 28), new THREE.MeshBasicMaterial({ color: 0xff7ac8, transparent: true, opacity: .8, side: THREE.DoubleSide }));
+  tavRing.rotation.x = -Math.PI / 2; tavRing.position.set(TAV.door.x, .3, TAV.door.z); tavRing.visible = false; ext.add(tavRing);
 
   /* ---------- trees ---------- */
   const trySpot = (x, z, s) => { if (roadClear(x, z) < 6 || inRect(x, z, LOT, 14) || overlapsPlaced(x, z, 2, 2, 2)) return; if (Math.hypot(x - 255, z + 580) < 30) return; addOak(x, z, s); };
@@ -534,7 +603,7 @@ function buildExterior() {
     trySpot(x, z, srr(.9, 1.4)); }
   for (let x = 210; x < 440; x += 22) trySpot(x, -296 + srr(-2, 2), srr(.9, 1.2));
 }
-let zoneMesh, doorRing;
+let zoneMesh, doorRing, tavZone, tavRing;
 
 /* ---- cones (launchable) ---- */
 const cones = [];
@@ -582,14 +651,32 @@ function makeCollectible(type, x, z, loc) {
   mergeStatic(g, new Set(), 1e6);
   const o = { type, x, z, loc, g, baseY, taken: false }; collectibles.push(o); return o;
 }
-function buildCollectibles() {
-  [['brew', 70, -4], ['brew', 204, -150], ['brew', 330, -276], ['brew', 444, -400], ['brew', -20, 6],
-   ['tupper', 150, 4], ['tupper', 200, -60], ['tupper', 440, -330], ['tupper', 300, -558],
-   ['cooler', 120, -3], ['cooler', 284, -70], ['cooler', 440, -480], ['cooler', 360, -284],
-   ['badge', 98, -22], ['badge', 395, -165]].forEach(c => makeCollectible(c[0], c[1], c[2], 'ext'));
+// Each shift scatters the pickups over a pool of known-good spots (seeded, so a Daily Shift is the same for everyone)
+function spotClear(x, z, C, m) {
+  if (C.solids.some(s => !s.off && x > s.x0 - m && x < s.x1 + m && z > s.z0 - m && z < s.z1 + m)) return false;
+  return !C.circles.some(c => Math.hypot(x - c.x, z - c.z) < c.r + m);
 }
-function buildInteriorCollectibles() {
-  makeCollectible('brew', -20, 6, 'int'); makeCollectible('tupper', 19, 18, 'int'); makeCollectible('cooler', 10, -2, 'int'); makeCollectible('badge', 27.5, -17, 'int');
+function extSpots() {
+  const out = [[70, -4], [204, -150], [330, -276], [444, -400], [-20, 6], [150, 4], [200, -60], [440, -330], [300, -558], [120, -3], [284, -70], [440, -480], [360, -284],
+    [300, -140], [360, -110], [250, -240], [330, -200], [-40, 50]];
+  for (let s = 60, k = 0; s < S_ZONE - 30; s += 42, k++) { const p = posAtS(s), off = [-4, 0, 4][k % 3]; out.push([p.x - p.dz * off, p.z + p.dx * off]); }
+  return out.filter(([x, z]) => spotClear(x, z, extC, 2.5) && terrainH(x, z) < .5);
+}
+function pickSpots(pool, n, rng, taken, gap) {
+  const out = [];
+  for (const p of shuffled(pool, rng)) { if (out.length >= n) break; if (taken.concat(out).some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < gap)) continue; out.push(p); }
+  return out;
+}
+function buildRunCollectibles(rng) {
+  collectibles.forEach(o => (o.loc === 'int' ? intr : ext).remove(o.g)); collectibles.length = 0;
+  const badgeExt = [[98, -22], [395, -165], [250, -120], [160, -300], [-40, 50], [300, -140]].filter(([x, z]) => spotClear(x, z, extC, 2.5));
+  const used = pickSpots(badgeExt, 2, rng, [], 60); used.forEach(p => makeCollectible('badge', p[0], p[1], 'ext'));
+  const rest = pickSpots(extSpots(), 13, rng, used, 30), types = shuffled(['brew', 'brew', 'brew', 'brew', 'brew', 'tupper', 'tupper', 'tupper', 'tupper', 'cooler', 'cooler', 'cooler', 'cooler'], rng);
+  rest.forEach((p, i) => makeCollectible(types[i], p[0], p[1], 'ext'));
+  const badgeInt = pickSpots([[27.5, -17], [-22, -17], [28.5, -8]].filter(([x, z]) => spotClear(x, z, intC, 1.8)), 1, rng, [], 0);
+  badgeInt.forEach(p => makeCollectible('badge', p[0], p[1], 'int'));
+  const intSpots = [[-20, 6], [19, 18], [10, -2], [-26, 12], [-4, 14], [-22, -10], [14, 8], [6, 10], [-6, -4], [-20, 16]].filter(([x, z]) => spotClear(x, z, intC, 1.8));
+  pickSpots(intSpots, 3, rng, badgeInt, 8).forEach((p, i) => makeCollectible(['brew', 'tupper', 'cooler'][i], p[0], p[1], 'int'));
 }
 
 /* ---- dynamic actors: traffic, golf carts, joggers, lobbyists ---- */
@@ -630,6 +717,10 @@ function buildInterior() {
   intr.add(at(box(14, .06, 16, 0xd9cfb4), 23, .03, 12));
   W(60, 12, .6, 0, 6, -20.3, 0x30384a, false);
   const logo = labelPlane('EY', 10, 4, '#1a1a24', '#ffe600'); logo.position.set(-3, 8, -19.95); intr.add(logo);
+  // windows onto College Ave: their colour follows the time of day (see updateSky)
+  winMat = new THREE.MeshBasicMaterial({ color: SKY });
+  [-24, -16, 7, 13].forEach(x => { intr.add(at(box(5.4, 3.6, .1, 0x1c2230), x, 9.4, -19.98)); const w = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 3), winMat); w.position.set(x, 9.4, -19.9); intr.add(w);
+    intr.add(at(box(.18, 3, .12, 0x1c2230), x, 9.4, -19.85)); });
   W(.6, 3, 40, -30.3, 1.5, 0, 0x30384a, false); W(.6, 3, 40, 30.3, 1.5, 0, 0x30384a, false); W(60, 1, .6, 0, .5, 20.3, 0x30384a, false);
   // lobby / security partition with turnstile
   W(.5, 4.5, 22, -12, 2.25, -9, 0x3b4252); W(.5, 4.5, 12, -12, 2.25, 14, 0x3b4252);
@@ -672,6 +763,55 @@ function buildInterior() {
     m.rotation.x = -Math.PI / 2; m.position.set(R.x, .15, R.z); m.visible = false; intr.add(m); R.mesh = m; });
 }
 
+/* ---- coworkers, Amy Jones, Ashlyn ---- */
+const npcs = [];
+function nameTag(text, bg, fg) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: textTex(256, 64, (c, w, h) => { c.fillStyle = bg; c.fillRect(0, 0, w, h); c.strokeStyle = fg; c.lineWidth = 5; c.strokeRect(3, 3, w - 6, h - 6); c.fillStyle = fg; c.font = '900 32px Arial Black, Arial'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, w / 2, h / 2 + 2); }), transparent: true, depthWrite: false }));
+  s.scale.set(5, 1.25, 1); s.position.y = 4.6; return s;
+}
+function addNpc(parent, o) {
+  const m = buildPerson(o.shirt, o.pants || 0x2a2f3a, false); parent.add(m);
+  if (o.hair != null) m.children.forEach(c => { if (c.isMesh && c.position.y > 2.85) c.material = M(o.hair); });
+  mergeStatic(m, new Set([m.userData.lL, m.userData.lR]), 1e6);
+  if (o.seat) { m.userData.lL.rotation.x = m.userData.lR.rotation.x = -1.5; }
+  if (o.tag) m.add(o.tag);
+  const n = Object.assign({ mesh: m, x: o.x, z: o.z, h: o.h || 0, phase: Math.random() * 6, y0: o.y0 || 0 }, o);
+  m.position.set(n.x, n.y0, n.z); m.rotation.y = n.h; npcs.push(n); return n;
+}
+let amy = null, ashlyn = null;
+function buildCoworkers() {
+  const chair = (x, z) => intr.add(at(box(1.4, 1.0, 1.4, 0x222a38), x, .5, z));
+  // heads-down at their desks (facing the monitors)
+  [[-8.5, -12.9, 0x6aa3d8], [9, -12.9, 0xd86a6a], [8, -.4, 0x7bc47b]].forEach(([x, z, c]) => { chair(x, z + .6); addNpc(intr, { kind: 'desk', x, z, h: Math.PI, shirt: c, seat: true, y0: -.15 }); intC.circles.push({ x, z: z + .3, r: .9 }); });
+  // the standup crowd, already in the conference room
+  [[21, -14.8, 0xe0b24a], [25, -14.8, 0x9a7bd8]].forEach(([x, z, c]) => addNpc(intr, { kind: 'meet', x, z, h: 0, shirt: c, seat: true, y0: .55 }));
+  // a coffee lap around the open floor
+  const w = addNpc(intr, { kind: 'walk', x: -8, z: 12, shirt: 0x3fa7a0, path: [[-8, 12.5], [11, 12.5], [11, 6], [-8, 6]], seg: 0, t: 0, speed: 3.2 });
+  w.mesh.add(at(cyl(.22, .18, .5, 8, 0xffffff), .65, 1.6, .35));
+  amy = addNpc(intr, { kind: 'amy', x: 0, z: 0, shirt: 0x8a4bff, pants: 0x1d2a44, hair: 0x5a2d1a, tag: nameTag('AMY JONES', '#4a1d8f', '#ffffff') }); amy.mesh.visible = false;
+  ashlyn = addNpc(ext, { kind: 'ash', x: TAV.x + 3.2, z: TAV.door.z - 1.2, shirt: 0xff7ac8, pants: 0x1d2a44, hair: 0xd9a441, tag: nameTag('ASHLYN', '#7a1d55', '#ffffff') }); ashlyn.mesh.visible = false;
+}
+function updateNpcs(dt) {
+  const f = G.foot;
+  for (const n of npcs) {
+    if (!n.mesh.visible || (n.mesh.parent === intr) !== (G.loc === 'int')) continue;
+    n.phase += dt; const u = n.mesh.userData;
+    if (n.kind === 'desk' || n.kind === 'meet') {               // typing / nodding along
+      n.mesh.position.y = n.y0 + Math.abs(Math.sin(n.phase * (n.kind === 'desk' ? 9 : 2.2))) * .06;
+      n.mesh.rotation.y = n.h + Math.sin(n.phase * .7) * .12;
+    } else if (n.kind === 'walk') {
+      const a = n.path[n.seg], b = n.path[(n.seg + 1) % n.path.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      n.t += n.speed * dt / l; if (n.t >= 1) { n.t = 0; n.seg = (n.seg + 1) % n.path.length; }
+      n.x = lerp(a[0], b[0], n.t); n.z = lerp(a[1], b[1], n.t); n.mesh.position.set(n.x, 0, n.z);
+      n.mesh.rotation.y = Math.atan2(b[0] - a[0], b[1] - a[1]);
+      const sw = Math.sin(n.phase * 8) * .7; u.lL.rotation.x = sw; u.lR.rotation.x = -sw;
+    } else {                                                    // Amy / Ashlyn: turn to face Matt and bounce a little
+      n.mesh.rotation.y = angLerp(n.mesh.rotation.y, Math.atan2(f.x - n.x, f.z - n.z), damp(6, dt));
+      n.mesh.position.y = Math.abs(Math.sin(n.phase * 3)) * .25;
+    }
+  }
+}
+
 /* ============================ STATE ============================ */
 const matt = buildMatt(); scene.add(matt);
 const nameTex = new THREE.CanvasTexture(Object.assign(document.createElement('canvas'), { width: 256, height: 128 }));
@@ -682,7 +822,8 @@ const arrow = new THREE.Mesh(new THREE.ConeGeometry(1.3, 2.8, 4), new THREE.Mesh
 
 const G = {
   mode: 'title', loc: 'ext', inCar: false, gm: T_START, t: 0, score: 0,
-  bd: { obj: 0, arrive: 0, time: 0, collect: 0, cones: 0, drift: 0, other: 0 }, counts: { cones: 0, collect: 0, drifts: 0 },
+  bd: { obj: 0, arrive: 0, time: 0, collect: 0, cones: 0, drift: 0, other: 0, epi: 0 }, counts: { cones: 0, collect: 0, drifts: 0, badges: 0, scrumStrikes: 0, connWrong: 0 },
+  runT: 0, commuteT: null, epi: null, newAch: [],
   token: 0, tokenLock: 0, meltdowns: 0, lastTap: -9, hunger: 100, buff: false, turbo: 0,
   car: { x: 24, z: 26, h: Math.PI, vx: 0, vz: 0, y: 0, susp: 0, suspV: 0, hood: 0, bump: 0, bumpV: 0, driftT: 0, lastDrift: -9, smokeT: 0, onRoad: true, steer: 0, braking: false },
   foot: { x: -2, z: 24, h: Math.PI / 2, vx: 0, vz: 0, moving: 0 },
@@ -748,14 +889,14 @@ const input = { x: 0, y: 0, gas: false, brake: false, sprint: false, kx: 0, ky: 
     if (KM[e.code]) { ks[KM[e.code]] = true; upd(); e.preventDefault(); }
     else if (e.code === 'Space') { input.kbrake = true; e.preventDefault(); }
     else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.ksprint = true;
-    else if ((e.code === 'KeyE' || e.code === 'Enter') && !e.repeat) { if (G.mode === 'title') $('start-btn').click(); else doAction(); }
+    else if ((e.code === 'KeyE' || e.code === 'Enter') && !e.repeat) { if (G.mode === 'title') startGame('daily'); else doAction(); }
   });
   window.addEventListener('keyup', e => {
     if (KM[e.code]) { ks[KM[e.code]] = false; upd(); } else if (e.code === 'Space') input.kbrake = false; else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.ksprint = false;
   });
   document.addEventListener('gesturestart', e => e.preventDefault());
   document.addEventListener('dblclick', e => e.preventDefault());
-  document.addEventListener('touchmove', e => { if (!e.target.closest('.screen, .mbody')) e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchmove', e => { if (!e.target.closest('.screen, .mbody, .panel')) e.preventDefault(); }, { passive: false });
 })();
 const stickX = () => clamp(input.x + input.kx, -1, 1), stickY = () => clamp(input.y + input.ky, -1, 1);
 
@@ -815,7 +956,7 @@ function updateCar(dt) {
   c.steer = lerp(c.steer, sx, damp(12, dt));
   const grounded = clamp(Math.abs(vF) / 9, 0, 1), rev = vF < -.5 ? -1 : 1;
   const drifting = brake && vF > 12;
-  c.h -= c.steer * 2.35 * grounded * rev * (drifting ? 1.45 : 1) * dt;
+  c.h -= c.steer * 2.35 * SET.steer * grounded * rev * (drifting ? 1.45 : 1) * dt;
   fx = Math.sin(c.h); fz = Math.cos(c.h); const rx = -Math.cos(c.h), rz = Math.sin(c.h);
   vF = c.vx * fx + c.vz * fz; let vR = c.vx * rx + c.vz * rz;
   if (gas) { const tgt = maxF * (.35 + .65 * thr);
@@ -844,7 +985,7 @@ function updateCar(dt) {
   for (const k of cones) if (k.state === 0) {
     if (dist(k.x, k.z, c.x, c.z) < 3.4 || dist(k.x, k.z, c.x + fx * 2, c.z + fz * 2) < 2.8) {
       if (speed < 4) continue; k.state = 1; k.t = 0; k.vx = c.vx * 1.05 + rr(-4, 4); k.vz = c.vz * 1.05 + rr(-4, 4); k.vy = rr(15, 22); k.spin = rr(6, 12);
-      G.counts.cones++; addScore(50, 'cones'); popup('+50 CONE!', '#ff9a3c'); Snd.cone(); c.vx *= .985; c.vz *= .985;
+      G.counts.cones++; addScore(50, 'cones'); if (G.counts.cones >= 30) unlock('cones'); popup('+50 CONE!', '#ff9a3c'); Snd.cone(); c.vx *= .985; c.vz *= .985;
     }
   }
   // drift scoring near capitol corners
@@ -852,7 +993,7 @@ function updateCar(dt) {
   G.drifting = drifting2;
   c.driftT = drifting2 ? c.driftT + dt : 0;
   if (c.driftT > .55 && G.t - c.lastDrift > 3 && (dist(c.x, c.z, 440, -560) < 55 || dist(c.x, c.z, 440, -280) < 55)) {
-    c.lastDrift = G.t; G.counts.drifts++; addScore(100, 'drift'); popup('CAPITOL DRIFT +100', '#7bd6ff'); Snd.coin();
+    c.lastDrift = G.t; G.counts.drifts++; addScore(100, 'drift'); if (G.counts.drifts >= 3) unlock('drift'); popup('CAPITOL DRIFT +100', '#7bd6ff'); Snd.coin();
   }
   if (drifting2) { c.smokeT -= dt; if (c.smokeT <= 0) { c.smokeT = .045; [1.7, -1.7].forEach(s => puff(c.x - fx * 2.2 + rx * s, c.z - fz * 2.2 + rz * s)); } }
   // suspension spring, terrain
@@ -969,6 +1110,8 @@ function updateCollectibles(dt) {
     o.g.visible = o.loc === G.loc;
     if (o.loc === G.loc && Math.abs(o.x - px) < 4 && Math.abs(o.z - pz) < 4 && dist(o.x, o.z, px, pz) < (G.inCar ? 4 : 3.2)) {
       o.taken = true; o.g.visible = false; const cfg = COLL[o.type]; G.counts.collect++; addScore(cfg.pts, 'collect'); popup(cfg.label, '#ffe600'); Snd.coin();
+      if (o.type === 'badge' && ++G.counts.badges >= collectibles.filter(q => q.type === 'badge').length) unlock('badges');
+      if (G.counts.collect >= collectibles.length) unlock('hoarder');
       if (o.type === 'tupper') G.hunger = Math.min(100, G.hunger + 25);
       else if (o.type === 'cooler') { G.token = Math.max(0, G.token - 40); if (G.tokenLock > 0 && G.token < 100) { G.tokenLock = 0; G.token = Math.min(G.token, 60); } }
       else if (o.type === 'brew') G.turbo = 10;
@@ -977,7 +1120,7 @@ function updateCollectibles(dt) {
   if (G.coolant) {
     const k = G.coolant; k.mesh.rotation.y += dt * 3; k.mesh.position.y = 2.6 + Math.sin(G.t * 5) * .5;
     if (G.loc === 'int' && dist(k.x, k.z, G.foot.x, G.foot.z) < 3.4) {
-      intr.remove(k.mesh); G.coolant = null; G.tokenLock = 0; G.token = 40; popup('CREDIT REQUEST APPROVED  +150 CREDITS', '#c07bff'); Snd.coin(); toast('CREDIT REQUEST FROM AMY JONES APPROVED. TOKENS AND CREDITS REPLENISHED.', 3000);
+      removeCoolant(); G.tokenLock = 0; G.token = 40; popup('CREDIT REQUEST APPROVED  +150 CREDITS', '#c07bff'); Snd.coin(); toast('CREDIT REQUEST FROM AMY JONES APPROVED. TOKENS AND CREDITS REPLENISHED.', 3000);
       addScore(150, 'collect');
     }
   }
@@ -991,6 +1134,11 @@ const lunchOpen = () => !G.done.lunch && G.gm >= T_LUNCH;
 const connOpen = () => !G.done.conn && G.done.copilot && G.gm >= T_CONN;
 
 function objective() {
+  if (G.loc === 'ext' && G.epi) {
+    if (G.inCar) return { x: TAV.zx, z: TAV.zz, txt: 'DRIVE TO RAILHOUSE TAVERN BY 6:00 PM. PARK IN THE PINK ZONE' };
+    if (carInTav()) return { x: TAV.door.x, z: TAV.door.z, txt: 'MEET ASHLYN AT THE DOOR' };
+    return { x: G.car.x, z: G.car.z, txt: 'GET BACK IN THE CAMRY' };
+  }
   if (G.loc === 'ext') {
     if (G.inCar) return { x: ZONE.x, z: ZONE.z, txt: 'DRIVE TO 210 E COLLEGE AVE BY 8:30 AM' };
     if (carInZone()) return { x: DOOR_RING.x, z: DOOR_RING.z, txt: 'WALK INTO THE EY OFFICE BY 8:30 AM' };
@@ -1030,8 +1178,13 @@ function ringActive(id) {
 }
 function computeCtx() {
   G.ctx = null; if (G.mode !== 'play' || G.modal || G.transition) return;
-  if (G.inCar) { G.ctx = { type: 'exit', label: 'EXIT CAR', enabled: Math.hypot(G.car.vx, G.car.vz) < 10, pulse: carInZone() }; return; }
+  if (G.inCar) { G.ctx = { type: 'exit', label: 'EXIT CAR', enabled: Math.hypot(G.car.vx, G.car.vz) < 10, pulse: G.epi ? carInTav() : carInZone() }; return; }
   const f = G.foot;
+  if (G.loc === 'ext' && G.epi) {
+    if (dist(f.x, f.z, TAV.door.x, TAV.door.z) < TAV.door.r + 1) { G.ctx = carInTav() ? { type: 'enterTav', label: 'MEET ASHLYN', enabled: true, pulse: true } : { type: 'none', label: 'PARK IN THE PINK ZONE FIRST', enabled: false }; return; }
+    if (dist(f.x, f.z, G.car.x, G.car.z) < 7.5) G.ctx = { type: 'enterCar', label: 'ENTER CAMRY', enabled: true };
+    return;
+  }
   if (G.loc === 'ext') {
     if (dist(f.x, f.z, DOOR_RING.x, DOOR_RING.z) < DOOR_RING.r) { G.ctx = carInZone() ? { type: 'enterEY', label: 'ENTER EY OFFICE', enabled: true, pulse: true } : { type: 'none', label: 'PARK IN THE YELLOW ZONE FIRST', enabled: false }; return; }
     if (dist(f.x, f.z, G.car.x, G.car.z) < 7.5) G.ctx = { type: 'enterCar', label: 'ENTER CAMRY', enabled: true };
@@ -1045,7 +1198,7 @@ function doAction() {
   if (G.mode !== 'play' || G.paused) return; const c = G.ctx; if (!c || G.transition) return;
   if (!c.enabled) { Snd.bad(); toast(c.type === 'exit' ? 'SLOW DOWN TO EXIT' : c.label, 1400); return; }
   Snd.click();
-  if (c.type === 'exit') exitCar(); else if (c.type === 'enterCar') enterCar(); else if (c.type === 'enterEY') enterOffice(); else if (c.type === 'ring') c.act();
+  if (c.type === 'exit') exitCar(); else if (c.type === 'enterCar') enterCar(); else if (c.type === 'enterEY') enterOffice(); else if (c.type === 'enterTav') epiScene(); else if (c.type === 'ring') c.act();
 }
 function exitCar() {
   const c = G.car; G.inCar = false; c.vx = c.vz = 0; Snd.engine(false); Snd.screech(false);
@@ -1064,7 +1217,7 @@ function enterOffice() {
 function actBadge() {
   G.badged = true; G.done.arrive = true; turnSolid.off = true; turnArm.material = M(0x2cff7a, { emissive: 0x00ff55, emissiveIntensity: .7 }); turnArm.rotation.y = 1.2;
   const rem = Math.max(0, T_DEADLINE - G.gm), bonus = 250 + Math.floor(rem) * 20; G.arriveStr = fmtShort(G.gm);
-  addScore(bonus, 'arrive'); popup('BADGED IN ' + G.arriveStr + '  +' + bonus, '#7dff9a'); Snd.ding(); toast('BADGED IN AT ' + G.arriveStr + '. ARRIVAL LOCKED. +' + bonus, 3000);
+  addScore(bonus, 'arrive'); if (G.gm < 481) unlock('early'); if (G.gm < T_LATE) unlock('ontime'); popup('BADGED IN ' + G.arriveStr + '  +' + bonus, '#7dff9a'); Snd.ding(); toast('BADGED IN AT ' + G.arriveStr + '. ARRIVAL LOCKED. +' + bonus, 3000);
 }
 
 /* ============================ METERS ============================ */
@@ -1076,13 +1229,15 @@ function overheat() {
   G.tokenLock = 12; G.token = 100; spawnCoolant();
   toast('TOKEN RATE LIMIT EXCEEDED! FIND AMY JONES\' CREDIT REQUEST!', 3000);
 }
+function removeCoolant() { if (G.coolant) { intr.remove(G.coolant.mesh); G.coolant = null; } if (amy) amy.mesh.visible = false; }
 function spawnCoolant() {
-  if (G.coolant) intr.remove(G.coolant.mesh);
+  removeCoolant();
   const spots = [[-22, -14], [-6, 14], [27, -1], [27, 19], [-20, 4], [8, 15], [14, -2]].filter(p => dist(p[0], p[1], 0, -6) > 12);
   const p = spots[Math.floor(Math.random() * spots.length)], g = new THREE.Group();
   g.add(box(2.6, 1.7, .3, M(0xffffff, { emissive: 0xa24bff, emissiveIntensity: .35 }))); g.add(at(box(2.6, .12, .34, 0xa24bff), 0, .4, 0)); g.add(at(box(.9, .5, .36, M(0xffe600)), 0, -.2, 0));
   const halo = new THREE.Mesh(new THREE.RingGeometry(1.8, 2.2, 20), new THREE.MeshBasicMaterial({ color: 0xc07bff, side: THREE.DoubleSide })); halo.rotation.x = Math.PI / 2; g.add(halo);
   g.position.set(p[0], 2.6, p[1]); intr.add(g); G.coolant = { mesh: g, x: p[0], z: p[1] };
+  if (amy) { amy.x = p[0] + (p[0] > 0 ? -2.4 : 2.4); amy.z = p[1]; amy.mesh.position.set(amy.x, 0, amy.z); amy.mesh.visible = true; }
   if (G.modal) closeModal();
 }
 
@@ -1106,25 +1261,13 @@ function closeModal() {
 /* ---- Copilot approval spree ---- */
 $('cp-count').nextSibling.textContent = '/' + QUOTA;
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-const VALID = [
-  ['Refactor microservice auth', '- const user = req.headers.user;\n+ const user = await verifyJwt(req);'],
-  ['Generate unit tests', '+ describe("invoiceService", () => {\n+   it("totals line items", () => expect(total(items)).toBe(120));'],
-  ['Optimize SQL query', '- SELECT * FROM orders\n+ SELECT id, total FROM orders\n+ WHERE created_at > now() - interval \'7d\''],
-  ['Fix CSS flexbox alignment', '- .row { display: block; }\n+ .row { display: flex; align-items: center; }'],
-  ['Add null check to parser', '- return node.value.trim();\n+ return node?.value?.trim() ?? "";'],
-  ['Rename variable for clarity', '- let x = getRate();\n+ let hourlyRate = getRate();'],
-  ['Add retry with backoff', '+ for (let i = 0; i < 3; i++) {\n+   try { return await call(); } catch { await sleep(2 ** i * 100); }'],
-  ['Update README install steps', '- npm install\n+ npm ci && npm run build']
-];
-const TRAPS = [
-  ['Commit .env AWS keys to public repo', '+ AWS_SECRET_ACCESS_KEY=AKIA7XJ2...\n+ git push origin main --force'],
-  ['DROP TABLE production_clients', '+ DROP TABLE production_clients;\n+ -- tests pass locally, ship it'],
-  ['Infinite while(true) billing loop', '+ while (true) {\n+   await callPaidApi();  // $0.04 per call\n+ }'],
-  ['Disable all auth checks "temporarily"', '- if (!user.isAdmin) throw new Error();\n+ // if (!user.isAdmin) throw new Error();']
-];
+const CONTENT = window.MGS_CONTENT || {};
+const VALID = CONTENT.copilotValid || [['Rename variable for clarity', '- let x = getRate();\n+ let hourlyRate = getRate();']];
+const TRAPS = CONTENT.copilotTraps || [['DROP TABLE production_clients', '+ DROP TABLE production_clients;']];
 const cp = { card: null, t: 0, limit: 3.4, gap: .2 };
 function cpShow() {
-  const trap = Math.random() < .2, pool = trap ? TRAPS : VALID, it = pool[Math.floor(Math.random() * pool.length)];
+  const r = RUN.cpRng, trap = r() < .2, pool = trap ? TRAPS : VALID; let it = pool[Math.floor(r() * pool.length)];
+  if (cp.prev === it) it = pool[(pool.indexOf(it) + 1) % pool.length]; cp.prev = it;
   cp.card = { trap, it }; cp.limit = cp.t = Math.max(2.3, 3.7 - G.copilotCount * .07);
   const el = $('cp-card'); el.className = 'card'; el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
   $('cp-title').textContent = it[0];
@@ -1150,11 +1293,7 @@ $('cp-reject').addEventListener('pointerdown', e => { e.preventDefault(); cpAnsw
 $('cp-close').addEventListener('pointerdown', e => { e.preventDefault(); closeModal(); });
 
 /* ---- Backup Scrum Facilitator ---- */
-const SCRUM = [
-  { who: 'DEV (SHARING SCREEN)', say: 'Let me share my screen and walk through all 400 lines of this YAML file...', ok: "Let's take that offline after standup!", bad: ['Sure, scroll slowly so everyone can read it.', 'Go ahead, we have all morning.'] },
-  { who: 'ANALYST (BLOCKED)', say: "I've been stuck waiting on environment access since Tuesday.", ok: "Noted! I'll log that blocker and escalate.", bad: ['That sounds like a you problem.', 'Have you tried turning the environment off and on?'] },
-  { who: 'TESTER (CURIOUS)', say: 'Wait, is the regular Scrum Master on PTO today?', ok: "I'm serving as Backup Facilitator - keep the updates moving!", bad: ['No idea, I just wandered in here.', 'Probably. Want to cancel standup?'] }
-];
+let SCRUM = [];   // three rounds, picked per shift from content.js
 const sc = { round: 0, t: 4, strikes: 0, busy: false };
 function scrumStart() { sc.round = 0; sc.strikes = 0; sc.busy = false; Snd.alert(); scrumShow(); }
 function scrumShow() {
@@ -1171,11 +1310,11 @@ function scrumPick(ok, btn) {
   else { btn.classList.add('wrong'); Snd.bad(); scrumStrike(); }
 }
 function scrumStrike() {
-  sc.strikes++; if (sc.strikes >= 3) { toast('STANDUP DERAILED! (-5 MIN) TRY AGAIN', 2600); G.gm += 5; closeModal(); return; }
+  sc.strikes++; G.counts.scrumStrikes++; if (sc.strikes >= 3) { toast('STANDUP DERAILED! (-5 MIN) TRY AGAIN', 2600); G.gm += 5; closeModal(); return; }
   if (!sc.busy) { sc.busy = true; setTimeout(() => { if (G.modal === 'scrum') scrumShow(); }, 400); }
 }
 function scrumWin() {
-  G.done.scrum = true; addScore(1000, 'obj'); popup('BACKUP SCRUM FACILITATOR: COMPLETE +1000', '#7dff9a'); Snd.coin(); Snd.ding(); closeModal(); toast('BACKUP SCRUM FACILITATOR: COMPLETE', 2600);
+  G.done.scrum = true; addScore(1000, 'obj'); if (!G.counts.scrumStrikes) unlock('scrum'); popup('BACKUP SCRUM FACILITATOR: COMPLETE +1000', '#7dff9a'); Snd.coin(); Snd.ding(); closeModal(); toast('BACKUP SCRUM FACILITATOR: COMPLETE', 2600);
 }
 function scrumUpdate(dt) {
   if (G.modal !== 'scrum' || sc.busy) return; sc.t -= dt; $('sc-timer').style.width = Math.max(0, sc.t / 4 * 100) + '%';
@@ -1204,19 +1343,15 @@ function luPress() {
   } else {
     lu.eat = Math.min(100, lu.eat + 9); $('lu-fill').style.width = lu.eat + '%'; Snd.chew();
     G.hunger = Math.min(100, Math.max(G.hunger, lu.eat));
-    if (lu.eat >= 100) { G.lunchStage = 3; G.done.lunch = true; G.hunger = 100; G.buff = true; addScore(1000, 'obj'); $('portrait').classList.add('gold'); popup('CLEAN BULK UNLOCKED +1000', '#ffd23a'); Snd.coin(); Snd.ding(); closeModal(); toast('MANDATORY BEEF & RICE: CONSUMED. CLEAN BULK ACTIVE!', 3000); }
+    if (lu.eat >= 100) { G.lunchStage = 3; G.done.lunch = true; G.hunger = 100; G.buff = true; addScore(1000, 'obj'); if (G.gm <= 690) unlock('lunch'); $('portrait').classList.add('gold'); popup('CLEAN BULK UNLOCKED +1000', '#ffd23a'); Snd.coin(); Snd.ding(); closeModal(); toast('MANDATORY BEEF & RICE: CONSUMED. CLEAN BULK ACTIVE!', 3000); }
   }
 }
 $('lu-close').addEventListener('pointerdown', e => { e.preventDefault(); closeModal(); });
 setInterval(() => { if (!G.paused && G.modal === 'lunch' && G.lunchStage === 1 && lu.heat < 100) { lu.heat = Math.max(0, lu.heat - 3); $('lu-fill').style.width = lu.heat + '%'; } }, 250);
 
 /* ---- EY Christmas Connections ---- */
-const CGROUPS = [
-  { name: 'HOLIDAY DRINKS', items: ['Rum', 'Pineapple', 'Ginger Ale', 'Eggnog'], color: '#ffd23a' },
-  { name: 'DAILY ESSENTIALS', items: ['Ground Beef', 'White Rice', 'Black Camry', 'GitHub Copilot'], color: '#7bd6ff' },
-  { name: 'TALLAHASSEE STAPLES', items: ['Southwood', 'Cascades Park', 'College Ave', 'Capitol Tower'], color: '#8ee08e' },
-  { name: 'SCRUM SPEAK', items: ['Blocker', 'Standup', 'Sprint', 'Offline'], color: '#d9a6ff' }
-];
+let CGROUPS = [];   // four groups, picked per shift from content.js
+const CCOLORS = ['#ffd23a', '#7bd6ff', '#8ee08e', '#d9a6ff'];
 const cn = { solved: [], sel: [], tiles: [] };
 function connRender() {
   const left = CGROUPS.map((g, i) => ({ g, i })).filter(o => !cn.solved.includes(o.i));
@@ -1233,10 +1368,10 @@ function connPick(o, b) {
   if (cn.sel.length >= 4) return; cn.sel.push(o); connRender(); if (cn.sel.length < 4) return;
   const g = cn.sel[0].g, ok = cn.sel.every(s => s.g === g);
   if (ok) { cn.solved.push(g); cn.tiles = cn.tiles.filter(t => t.g !== g); cn.sel = []; addScore(50); addToken(6); Snd.good(); $('cn-msg').textContent = 'CONNECTED: ' + CGROUPS[g].name; connRender();
-    if (cn.solved.length >= 4) { G.done.conn = true; addScore(750, 'obj'); popup('EY CHRISTMAS CONNECTIONS COMPLETE +750', '#7dff9a'); Snd.ding(); closeModal(); toast('CHRISTMAS CONNECTIONS: COMPLETE!', 2600); } }
+    if (cn.solved.length >= 4) { G.done.conn = true; addScore(750, 'obj'); if (!G.counts.connWrong) unlock('conn'); popup('EY CHRISTMAS CONNECTIONS COMPLETE +750', '#7dff9a'); Snd.ding(); closeModal(); toast('CHRISTMAS CONNECTIONS: COMPLETE!', 2600); } }
   else {
     const counts = {}; cn.sel.forEach(s => counts[s.g] = (counts[s.g] || 0) + 1); const one = Object.values(counts).some(v => v === 3);
-    $('cn-msg').textContent = one ? 'ONE AWAY...' : 'NOT A GROUP. +4% TOKENS'; Snd.bad(); addToken(4);
+    $('cn-msg').textContent = one ? 'ONE AWAY...' : 'NOT A GROUP. +4% TOKENS'; Snd.bad(); addToken(4); G.counts.connWrong++;
     [...$('cn-grid').children].forEach(el => { if (el.classList.contains('sel')) { el.classList.add('shake'); } });
     setTimeout(() => { cn.sel = []; if (G.modal === 'conn') connRender(); }, 380);
   }
@@ -1299,56 +1434,244 @@ function fastForward() {
   popup('FAST-FORWARD +' + bonus, '#ffe600'); Snd.ding(); toast('FAST-FORWARDED TO ' + fmtShort(t), 1800);
 }
 
+/* ============================ SHIFT SETUP (Daily Shift / Free Play) ============================ */
+function setupRun(mode) {
+  RUN.mode = mode; RUN.key = mode === 'daily' ? todayKey() : null;
+  const seed = mode === 'daily' ? hashStr('mgs-daily|' + RUN.key) : (Math.random() * 4294967296) >>> 0;
+  RUN.rng = mkRng(seed); RUN.cpRng = mkRng(seed ^ 0x9e3779b9); const r = RUN.rng;
+  const chosen = [], seen = new Set();
+  for (const g of shuffled(CONTENT.connections || [], r)) {
+    if (chosen.length >= 4) break; const k = (g.items || []).map(t => t.toLowerCase());
+    if (k.length !== 4 || k.some(t => seen.has(t))) continue; k.forEach(t => seen.add(t)); chosen.push(g);
+  }
+  CGROUPS = chosen.map((g, i) => ({ name: g.name, items: g.items.slice(), color: CCOLORS[i] }));
+  SCRUM = shuffled((CONTENT.standup || []).filter(q => q.ok && q.bad && q.bad.length >= 2), r).slice(0, 3);
+  G.callAt = 560 + r() * 220;                          // 9:20 AM - 1:00 PM, always before the day can end
+  buildRunCollectibles(r);
+}
+const loadDaily = () => store.get('mgs-daily', {});
+
+/* ============================ ACHIEVEMENTS ============================ */
+const ACH = [
+  ['early', 'EARLY BIRD', 'Badge in by 8:00 AM'],
+  ['ontime', 'PUNCTUAL', 'Badge in by 8:30 AM'],
+  ['speed', 'SPEED COMMUTER', 'Park at EY within 50 seconds of clocking in'],
+  ['cones', 'CONE ZONE', 'Launch 30 traffic cones in one shift'],
+  ['drift', 'CAPITOL DRIFT KING', 'Land 3 Capitol drifts in one shift'],
+  ['badges', 'BADGE HUNTER', 'Find every Golden EY Badge in one shift'],
+  ['hoarder', 'COMPLETIONIST', 'Grab every pickup in one shift'],
+  ['cool', 'COOL HEAD', 'Finish without ever hitting 100% Copilot tokens'],
+  ['scrum', 'FLAWLESS FACILITATOR', 'Run standup without losing any patience'],
+  ['conn', 'PERFECT CONNECTIONS', 'Solve Connections with no wrong guesses'],
+  ['lunch', 'EARLY LUNCH', 'Finish the beef and rice by 11:30 AM'],
+  ['srank', 'LEGENDARY', 'Earn an S-rank and the RPG'],
+  ['date', 'DATE NIGHT', 'Make it to RailHouse Tavern for the date'],
+  ['business', 'ALL BUSINESS', 'Politely decline the date and still earn an S-rank'],
+  ['daily', 'DAILY GRIND', 'Finish a Daily Shift'],
+  ['streak', 'REGULAR', 'Finish Daily Shifts on 3 different days']
+];
+const achGot = store.get('mgs-ach', {});
+const achQ = []; let achT = 0;
+function unlock(id) {
+  if (G.mode === 'title' || achGot[id]) return; const a = ACH.find(x => x[0] === id); if (!a) return;
+  achGot[id] = Date.now(); store.set('mgs-ach', achGot); G.newAch.push(id);
+  if (G.mode === 'play') { achQ.push(a[1]); Snd.unlock(); }
+}
+function updateAchBanner(dt) {
+  const el = $('ach-pop');
+  if (achT > 0) { achT -= dt; if (achT <= 0) el.classList.add('hidden'); return; }
+  if (!achQ.length) return; achT = 2.8; $('ach-name').textContent = achQ.shift();
+  el.classList.remove('hidden'); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
+}
+function renderAchPanel() {
+  const n = ACH.filter(a => achGot[a[0]]).length;
+  $('ach-count').textContent = n + ' / ' + ACH.length;
+  $('ach-list').innerHTML = ACH.map(a => '<li class="' + (achGot[a[0]] ? 'got' : '') + '"><b>' + a[1] + '</b><span>' + a[2] + '</span></li>').join('');
+  $('ach-btn').textContent = 'ACHIEVEMENTS ' + n + '/' + ACH.length;
+}
+
+/* ============================ COMMUTE TIMER + GHOST CAR ============================ */
+const ghost = { best: store.get('mgs-ghost', null), rec: [], mesh: null, mat: null };
+if (ghost.best && !(ghost.best.t > 0 && Array.isArray(ghost.best.f) && ghost.best.f.length >= 6)) ghost.best = null;
+function buildGhost() {
+  const ud = camry.userData; camry.userData = {}; const g = camry.clone(true); camry.userData = ud;   // userData holds object refs: keep them out of the copy
+  ghost.mat = new THREE.MeshBasicMaterial({ color: 0x8fe3ff, transparent: true, opacity: .32, depthWrite: false });
+  g.traverse(o => { if (!o.isMesh) return; if (o.geometry.type === 'CircleGeometry' || o.geometry.type === 'PlaneGeometry') o.visible = false; else o.material = ghost.mat; });
+  g.visible = false; ext.add(g); ghost.mesh = g;
+}
+function recordCommute() {
+  if (G.commuteT != null || G.epi) return;
+  const c = G.car;
+  while (ghost.rec.length / 3 <= G.runT * 10 && ghost.rec.length < 27000) ghost.rec.push(Math.round(c.x * 10) / 10, Math.round(c.z * 10) / 10, Math.round(c.h * 100) / 100);
+  if (G.inCar && carInZone() && Math.hypot(c.vx, c.vz) < 12) {
+    const t = G.commuteT = Math.round(G.runT * 10) / 10, b = ghost.best, rec = !b || t < b.t;
+    if (rec) { ghost.best = { t, f: ghost.rec.slice() }; store.set('mgs-ghost', ghost.best); }
+    toast('PARKED IN ' + fmtSecs(t) + (rec ? (b ? '. NEW COMMUTE RECORD!' : '. RECORD SET: BEAT THE GHOST NEXT TIME!') : '. RECORD: ' + fmtSecs(b.t)), 2600);
+    if (t < 50) unlock('speed');
+  }
+}
+function updateGhost() {
+  const b = ghost.best, show = !!(b && SET.ghost && G.mode === 'play' && G.loc === 'ext' && !G.done.arrive && !G.epi);
+  if (!ghost.mesh) { if (!show) return; buildGhost(); }
+  ghost.mesh.visible = show; if (!show) return;
+  const f = b.f, n = f.length / 3, k = Math.min(G.runT * 10, n - 1), i = Math.floor(k), j = Math.min(i + 1, n - 1), t = k - i;
+  const x = lerp(f[i * 3], f[j * 3], t), z = lerp(f[i * 3 + 1], f[j * 3 + 1], t);
+  ghost.mesh.position.set(x, terrainH(x, z), z); ghost.mesh.rotation.y = angLerp(f[i * 3 + 2], f[j * 3 + 2], t);
+  ghost.mat.opacity = .34 * clamp((dist(x, z, G.car.x, G.car.z) - 3) / 8, .3, 1);
+}
+
+/* ============================ EVENING EPILOGUE: DATE AT RAILHOUSE ============================ */
+const carInTav = () => Math.abs(G.car.x - TAV.zx) < TAV.zw / 2 + 1.5 && Math.abs(G.car.z - TAV.zz) < TAV.zd / 2 + 1.5;
+function startEpilogue() {
+  G.epi = { stage: 'intro' }; closeModal(); Snd.ding(); document.body.classList.add('modal-open'); call.state = 'done'; call.hideT = 0; $('m-call').classList.remove('ringing');
+  callUI('<h3>5:00 PM. SHIFT COMPLETE.</h3><p class="who">Date with Ashlyn</p><p class="sub">RailHouse Tavern at 6:00 PM. Drive over for bonus points, or go straight to your results.</p>',
+    [{ t: 'SKIP TO RESULTS', cls: 'blue', k: 'N', fn: epiSkip }, { t: 'DRIVE TO THE DATE', cls: 'green', k: 'Y', fn: epiGo }]);
+}
+function epiSkip() { if (!G.epi || G.epi.stage !== 'intro') return; G.epi.stage = 'skip'; $('m-call').classList.add('hidden'); Snd.click(); finishRun(); }
+function epiGo() {
+  if (!G.epi || G.epi.stage !== 'intro') return; G.epi.stage = 'go'; $('m-call').classList.add('hidden'); Snd.click(); G.transition = true; fade(true);
+  setTimeout(() => {
+    G.loc = 'ext'; ext.visible = true; intr.visible = false; scene.add(matt); removeCoolant(); G.tokenLock = 0;
+    G.gm = T_END; G.inCar = true; Object.assign(G.car, { x: ZONE.x - 3, z: ZONE.z, h: Math.PI / 2, vx: 0, vz: 0, steer: 0, hood: 0 });
+    camry.userData.driver.visible = true; tavZone.visible = true; ashlyn.mesh.visible = true;
+    G.foot.x = ZONE.x; G.foot.z = ZONE.z - 4; camSnap = true; G.epi.stage = 'drive'; G.transition = false; fade(false); document.body.classList.remove('modal-open');
+    toast('5:00 PM. DATE WITH ASHLYN AT 6:00. HEAD TO RAILHOUSE TAVERN!', 3200);
+  }, 380);
+}
+function epiScene() {
+  if (!G.epi || G.epi.stage !== 'drive') return; G.epi.stage = 'scene'; G.transition = true; document.body.classList.add('modal-open');
+  const rem = 1080 - G.gm, late = rem < 0, bonus = late ? 100 : 300 + Math.round(rem) * 5;
+  G.epi.late = late; G.epi.at = fmtShort(G.gm); addScore(bonus, 'epi'); Snd.ding(); popup((late ? 'MADE IT +' : 'ON TIME +') + bonus, '#ff9ad5');
+  G.foot.x = TAV.x - 1.2; G.foot.z = TAV.door.z - .6; G.foot.vx = G.foot.vz = 0; G.foot.h = Math.atan2(ashlyn.x - G.foot.x, ashlyn.z - G.foot.z);
+  callUI('<p class="who">Ashlyn &middot; RailHouse Tavern</p><div class="bubble"><p>"' + (late ? 'There you are! I figured standup ran long.' : 'You made it, right on time!') + ' So, what are you drinking?"</p></div><p class="sub">Arrived ' + G.epi.at + ' &middot; +' + bonus + '</p>',
+    [{ t: 'JUST WATER', cls: 'blue', k: 'N', fn: () => epiOrder(false) }, { t: 'AN RPG, ICE COLD', cls: 'green', k: 'Y', fn: () => epiOrder(true) }]);
+}
+function epiOrder(rpg) {
+  if (!G.epi || G.epi.stage !== 'scene') return; G.epi.stage = 'done'; G.epi.order = rpg ? 'rpg' : 'water';
+  addScore(rpg ? 250 : 150, 'epi'); Snd.good(); unlock('date');
+  callUI('<p class="who">Matt</p><div class="bubble"><p>' + (rpg ? '"Rum, pineapple and ginger ale. Ice cold. Earned."' : '"Water for me. Big day of macros tomorrow."') + '</p></div><p class="sub">Ashlyn: "' + (rpg ? 'Make it two!' : 'Respect the discipline.') + '"</p>', []);
+  setTimeout(() => { $('m-call').classList.add('hidden'); finishRun(); }, 2600);
+}
+
 /* ============================ END STATES ============================ */
 function bust(reason, sub) { if (G.mode !== 'play') return; finish('bust', reason, sub); }
 function win() {
-  if (G.mode !== 'play') return; const rem = Math.max(0, T_END - G.gm), tb = Math.floor(rem) * 2; addScore(tb, 'time');
-  finish(G.score >= 5000 ? 'S' : G.score >= 3000 ? 'A' : 'B');
+  if (G.mode !== 'play' || G.epi) return;
+  if (!G.flags.call) { G.flags.call = true; startCall(); return; }          // the call always comes before clock-out
+  if (call.state === 'ringing' || call.state === 'asking') return;            // let Matt finish the conversation
+  const rem = Math.max(0, T_END - G.gm), tb = Math.floor(rem) * 2; addScore(tb, 'time');
+  if (G.date === 'yes') { startEpilogue(); return; }
+  finishRun();
 }
+const rankOf = s => s >= 5000 ? 'S' : s >= 3000 ? 'A' : 'B';
+function finishRun() { finish(rankOf(G.score)); }
 function finish(kind, reason, sub) {
   G.mode = 'end'; G.paused = false; $('pause').classList.add('hidden'); closeModal(); Snd.engine(false);
   call.state = 'done'; $('m-call').classList.add('hidden'); $('m-call').classList.remove('ringing'); Snd.screech(false); document.body.classList.remove('modal-open');
-  $('hud').classList.add('hidden'); $('controls').classList.add('hidden'); $('speech').classList.add('hidden'); $('toast').classList.add('hidden');
-  const rows = [['Core objectives', G.bd.obj], ['Arrival bonus (' + (G.arriveStr || 'never') + ')', G.bd.arrive], ['Time remaining / fast-forward', G.bd.time], ['Collectibles (' + G.counts.collect + ')', G.bd.collect], ['Traffic cones (' + G.counts.cones + ')', G.bd.cones], ['Capitol drifts (' + G.counts.drifts + ')', G.bd.drift], ['Copilot reviews & connections', G.bd.other - G.dateScore]];
+  $('hud').classList.add('hidden'); $('controls').classList.add('hidden'); $('speech').classList.add('hidden'); $('toast').classList.add('hidden'); $('ach-pop').classList.add('hidden');
+  // achievements decided at the end of the shift
+  if (kind !== 'bust') {
+    if (!G.meltdowns) unlock('cool'); if (kind === 'S') unlock('srank'); if (kind === 'S' && G.date === 'no') unlock('business');
+  }
+  let dailyPrev = null, dailyBest = false;
+  if (RUN.mode === 'daily' && kind !== 'bust') {
+    const d = loadDaily(); dailyPrev = d[RUN.key] || null; dailyBest = !dailyPrev || G.score > dailyPrev.score;
+    if (dailyBest) d[RUN.key] = { score: G.score, rank: RANK_NAME[kind] || kind };
+    const keys = Object.keys(d).sort(); while (keys.length > 60) delete d[keys.shift()]; store.set('mgs-daily', d);
+    unlock('daily'); if (Object.keys(d).length >= 3) unlock('streak');
+  }
+  const rows = [['Core objectives', G.bd.obj], ['Arrival bonus (' + (G.arriveStr || 'never') + ')', G.bd.arrive], ['Time remaining / fast-forward', G.bd.time], ['Collectibles (' + G.counts.collect + '/' + collectibles.length + ')', G.bd.collect], ['Traffic cones (' + G.counts.cones + ')', G.bd.cones], ['Capitol drifts (' + G.counts.drifts + ')', G.bd.drift], ['Copilot reviews & connections', G.bd.other - G.dateScore]];
   if (G.date) rows.push(['Ashlyn (RailHouse Tavern): ' + ({ yes: 'date accepted', no: 'politely declined', missed: 'went to voicemail' })[G.date], G.dateScore]);
+  if (G.bd.epi) rows.push(['Date night at RailHouse (' + G.epi.at + ')', G.bd.epi]);
   const table = '<table class="sum">' + rows.map(r => '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td></tr>').join('') + '<tr class="tot"><td>TOTAL</td><td>' + G.score + '</td></tr></table>';
   const prev = loadBest(), isBest = !prev || G.score > prev.score;
   if (isBest) saveBest({ score: G.score, rank: RANK_NAME[kind] || kind });
-  const bestLine = isBest ? (prev ? '<div class="best new">NEW PERSONAL BEST! (OLD: ' + prev.score + ')</div>' : '<div class="best new">FIRST RUN ON THE BOOKS!</div>')
-                          : '<div class="best">PERSONAL BEST: ' + prev.score + ' (' + prev.rank + ')</div>';
-  const retry = bestLine + '<div class="end-btns"><button id="share-btn" class="gbtn blue wide">SHARE SCORE</button><button id="retry-btn" class="gbtn green wide">ONE-TAP RETRY</button></div>';
+  let bestLine = isBest ? (prev ? '<div class="best new">NEW PERSONAL BEST! (OLD: ' + prev.score + ')</div>' : '<div class="best new">FIRST RUN ON THE BOOKS!</div>')
+                        : '<div class="best">PERSONAL BEST: ' + prev.score + ' (' + prev.rank + ')</div>';
+  if (RUN.mode === 'daily' && kind !== 'bust') bestLine += '<div class="best">DAILY SHIFT ' + dayLabel(RUN.key) + ': ' + (dailyBest ? (dailyPrev ? 'NEW BEST FOR TODAY (OLD: ' + dailyPrev.score + ')' : 'FIRST RUN TODAY') : 'TODAY\'S BEST ' + dailyPrev.score) + '</div>';
+  const stats = [];
+  if (G.commuteT != null) stats.push('COMMUTE ' + fmtSecs(G.commuteT) + (ghost.best && ghost.best.t < G.commuteT ? ' (RECORD ' + fmtSecs(ghost.best.t) + ')' : ghost.best && ghost.best.t === G.commuteT ? ' (RECORD)' : ''));
+  if (G.epi && G.epi.order) stats.push('DATE NIGHT: ' + (G.epi.order === 'rpg' ? 'ONE RPG, ICE COLD' : 'WATER. DISCIPLINED.'));
+  const statLine = stats.length ? '<div class="best stats">' + stats.join(' &middot; ') + '</div>' : '';
+  const achLine = G.newAch.length ? '<div class="ach-new"><b>ACHIEVEMENTS UNLOCKED</b>' + G.newAch.map(id => '<span>' + ACH.find(a => a[0] === id)[1] + '</span>').join('') + '</div>' : '';
+  const retry = statLine + bestLine + achLine + '<div class="end-btns"><button id="share-btn" class="gbtn blue wide">SHARE RESULT CARD</button><button id="retry-btn" class="gbtn green wide">ONE-TAP RETRY</button></div><button id="menu-btn" class="linkbtn">BACK TO TITLE (DAILY SHIFT / FREE PLAY)</button>';
   let h = '';
   const portrait = '<div class="vportrait"><img src="' + ($('portrait-img').currentSrc || 'matt.png') + '" alt="Matt">';
-  if (kind === 'bust') { h = '<div class="stamp">BUSTED</div><div class="reason">' + reason + '</div><p style="font-family:Arial;font-size:12px;margin:0 0 6px">' + (sub || '') + '</p>' + table + retry; Snd.sad(); }
+  const modeTag = '<div class="modetag">' + (RUN.mode === 'daily' ? 'DAILY SHIFT &middot; ' + dayLabel(RUN.key) : 'FREE PLAY') + '</div>';
+  if (kind === 'bust') { h = modeTag + '<div class="stamp">BUSTED</div><div class="reason">' + reason + '</div><p style="font-family:Arial;font-size:12px;margin:0 0 6px">' + (sub || '') + '</p>' + table + retry; Snd.sad(); }
   else if (kind === 'S') {
-    h = '<div class="stamp win">S-RANK</div><div class="rpgname">LEGENDARY &middot; THE RPG UNLOCKED</div><div class="victory-art">' + portrait + '<div class="shades"><i></i><i></i></div></div><canvas id="rpg-canvas" width="260" height="380"></canvas></div>' +
+    h = modeTag + '<div class="stamp win">S-RANK</div><div class="rpgname">LEGENDARY &middot; THE RPG UNLOCKED</div><div class="victory-art">' + portrait + '<div class="shades"><i></i><i></i></div></div><canvas id="rpg-canvas" width="260" height="380"></canvas></div>' +
       '<div class="reason">Rum, Pineapple, and Ginger Ale. Ice cold. Earned.</div>' + table + retry; Snd.fanfare(); if (!reduceMotion()) startConfetti();
   } else if (kind === 'A') {
-    h = '<div class="stamp rankA">A-RANK</div><div class="rpgname" style="color:#7bd6ff">PROMOTED</div><div class="victory-art">' + portrait + '</div></div><div class="reason">EXCEEDS EXPECTATIONS!</div><p style="font-family:Arial;font-size:12px;margin:0 0 6px">Matt clocks out on time and walks back to his Black Camry, just shy of earning the top-shelf RPG. Score 5,000+ for the drink.</p>' + table + retry; Snd.ding();
+    h = modeTag + '<div class="stamp rankA">A-RANK</div><div class="rpgname" style="color:#7bd6ff">PROMOTED</div><div class="victory-art">' + portrait + '</div></div><div class="reason">EXCEEDS EXPECTATIONS!</div><p style="font-family:Arial;font-size:12px;margin:0 0 6px">Matt clocks out on time, just shy of earning the top-shelf RPG. Score 5,000+ for the drink.</p>' + table + retry; Snd.ding();
   } else {
-    h = '<div class="stamp rankA">CLOCKED OUT</div><div class="victory-art">' + portrait + '</div></div><div class="reason">All five objectives complete.</div><p style="font-family:Arial;font-size:12px;margin:0 0 6px">No promotion this time. Hit 3,000+ for an A-rank and 5,000+ for the RPG.</p>' + table + retry; Snd.ding();
+    h = modeTag + '<div class="stamp rankA">CLOCKED OUT</div><div class="victory-art">' + portrait + '</div></div><div class="reason">All five objectives complete.</div><p style="font-family:Arial;font-size:12px;margin:0 0 6px">No promotion this time. Hit 3,000+ for an A-rank and 5,000+ for the RPG.</p>' + table + retry; Snd.ding();
   }
   $('end-card').innerHTML = h; $('end').classList.remove('hidden');
-  $('retry-btn').addEventListener('pointerdown', e => { e.preventDefault(); try { sessionStorage.setItem('mgs-retry', '1'); } catch (_) {} location.reload(); });
-  $('share-btn').addEventListener('click', () => shareScore(kind));
+  $('retry-btn').addEventListener('pointerdown', e => { e.preventDefault(); try { sessionStorage.setItem('mgs-retry', RUN.mode || 'free'); } catch (_) {} location.reload(); });
+  $('menu-btn').addEventListener('click', () => location.reload());
+  $('share-btn').addEventListener('click', () => shareCard(kind));
   G.rpgCanvas = $('rpg-canvas');
 }
 const RANK_NAME = { S: 'S-RANK', A: 'A-RANK', B: 'CLOCKED OUT' };
 function loadBest() { try { const b = JSON.parse(localStorage.getItem('mgs-best')); return b && typeof b.score === 'number' ? b : null; } catch (_) { return null; } }
 function saveBest(b) { try { localStorage.setItem('mgs-best', JSON.stringify(b)); } catch (_) {} }
-async function shareScore(kind) {
-  const btn = $('share-btn'), url = location.origin + location.pathname;
-  const text = 'I scored ' + G.score.toLocaleString('en-US') + ' in Matt Gilman Simulator: ' +
+function shareText(kind) {
+  return 'I scored ' + G.score.toLocaleString('en-US') + ' in Matt Gilman Simulator' + (RUN.mode === 'daily' ? ' (Daily Shift ' + dayLabel(RUN.key) + ')' : '') + ': ' +
     (kind === 'S' ? 'S-RANK and an ice-cold RPG.' : kind === 'A' ? 'A-RANK, promoted. No RPG yet.' : 'clocked out. Beat me.');
-  if (navigator.share) {
-    try { await navigator.share({ title: 'Matt Gilman Simulator', text, url }); return; }
-    catch (e) { if (e && e.name === 'AbortError') return; }
-  }
-  try { await navigator.clipboard.writeText(text + ' ' + url); btn.textContent = 'COPIED TO CLIPBOARD'; }
-  catch (_) { btn.textContent = 'COPY: ' + url; }
-  setTimeout(() => { if (btn.isConnected) btn.textContent = 'SHARE SCORE'; }, 2500);
 }
-(() => { const b = loadBest(); if (b) { const el = $('best-line'); el.textContent = 'YOUR BEST: ' + b.score.toLocaleString('en-US') + ' (' + b.rank + ')'; el.classList.remove('hidden'); } })();
+
+/* ---- result card image (1080 x 1350, the shape group chats and stories show best) ---- */
+function drawCard(kind, safeImg) {
+  const W = 1080, H = 1350, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d');
+  const bg = x.createRadialGradient(W / 2, 380, 60, W / 2, 520, 980); bg.addColorStop(0, '#24479e'); bg.addColorStop(1, '#0b1220'); x.fillStyle = bg; x.fillRect(0, 0, W, H);
+  x.strokeStyle = '#ffe600'; x.lineWidth = 14; x.strokeRect(22, 22, W - 44, H - 44);
+  x.textAlign = 'center'; x.fillStyle = '#fff'; x.font = '900 74px Arial Black, Arial'; x.fillText('MATT GILMAN', W / 2, 140);
+  x.fillStyle = '#ffe600'; x.fillText('SIMULATOR', W / 2, 222);
+  x.fillStyle = '#cfe0ff'; x.font = '800 36px Arial'; x.fillText(RUN.mode === 'daily' ? 'DAILY SHIFT  ·  ' + dayLabel(RUN.key) : 'FREE PLAY', W / 2, 284);
+  const cx = kind === 'S' ? 420 : W / 2, cy = 520, r = 190;
+  x.save(); x.beginPath(); x.arc(cx, cy, r, 0, TAU); x.clip(); x.fillStyle = '#222'; x.fillRect(cx - r, cy - r, r * 2, r * 2);
+  const src = safeImg ? avatarFallback : portraitSource(); x.drawImage(src, 0, 0, src.naturalWidth || src.width, src.naturalHeight || src.height, cx - r, cy - r, r * 2, r * 2); x.restore();
+  x.strokeStyle = '#ffe600'; x.lineWidth = 12; x.beginPath(); x.arc(cx, cy, r, 0, TAU); x.stroke();
+  if (kind === 'S') { const g = document.createElement('canvas'); g.width = 260; g.height = 380; drawRPG(g, 1.2); x.drawImage(g, 640, 300, 260 * 1.05, 380 * 1.05); }
+  const col = kind === 'S' ? '#ffd23a' : kind === 'bust' ? '#ff3b45' : '#7bd6ff', label = kind === 'bust' ? 'BUSTED' : RANK_NAME[kind];
+  x.save(); x.translate(W / 2, 830); x.rotate(-.06); x.font = '900 96px Arial Black, Arial'; const tw = x.measureText(label).width + 70;
+  x.fillStyle = '#0008'; x.fillRect(-tw / 2, -84, tw, 118); x.strokeStyle = col; x.lineWidth = 12; x.strokeRect(-tw / 2, -84, tw, 118); x.fillStyle = col; x.fillText(label, 0, 6); x.restore();
+  x.fillStyle = '#fff'; x.font = '900 120px Arial Black, Arial'; x.fillText(G.score.toLocaleString('en-US'), W / 2, 1010);
+  x.fillStyle = '#9fb3d9'; x.font = '800 32px Arial'; x.fillText('POINTS', W / 2, 1068);
+  const facts = ['BADGED IN ' + (G.arriveStr || 'LATE'), G.counts.cones + ' CONES LAUNCHED'];
+  if (G.commuteT != null) facts.splice(1, 0, 'COMMUTE ' + fmtSecs(G.commuteT));
+  if (G.epi && G.epi.order) facts.push('DATE NIGHT AT RAILHOUSE');
+  x.fillStyle = '#ffe600'; x.font = '800 36px Arial'; x.fillText(facts.slice(0, 2).join('   ·   '), W / 2, 1146); if (facts.length > 2) x.fillText(facts.slice(2).join('   ·   '), W / 2, 1196);
+  x.fillStyle = '#cfe0ff'; x.font = '700 30px Arial'; x.fillText((location.host + location.pathname).replace(/\/$/, '') || 'Matt Gilman Simulator', W / 2, 1272);
+  return cv;
+}
+function cardBlob(kind) {
+  return new Promise(res => {
+    const go = safe => { let cv; try { cv = drawCard(kind, safe); cv.toBlob(b => b ? res({ blob: b, url: URL.createObjectURL(b) }) : safe ? res(null) : go(true), 'image/jpeg', .9); } catch (_) { if (safe) res(null); else go(true); } };
+    go(false);
+  });
+}
+async function shareCard(kind) {
+  const btn = $('share-btn'), text = shareText(kind), url = location.origin + location.pathname;
+  btn.textContent = 'MAKING CARD...';
+  const card = await cardBlob(kind); btn.textContent = 'SHARE RESULT CARD';
+  if (card && navigator.canShare) {
+    const file = new File([card.blob], 'matt-gilman-simulator.jpg', { type: 'image/jpeg' });
+    if (navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: 'Matt Gilman Simulator', text: text + ' ' + url }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+  }
+  // no file sharing here (most laptops): show the card with save and copy options
+  $('sv-img').src = card ? card.url : ''; $('sv-img').classList.toggle('hidden', !card);
+  $('sv-save').href = card ? card.url : '#'; $('sv-save').classList.toggle('hidden', !card);
+  $('sv-copy').textContent = 'COPY SCORE TEXT'; $('sv-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(text + ' ' + url); $('sv-copy').textContent = 'COPIED!'; } catch (_) { $('sv-copy').textContent = url; }
+  };
+  $('share-view').classList.remove('hidden');
+}
+$('sv-close').addEventListener('click', () => $('share-view').classList.add('hidden'));
 function drawRPG(cv, t) {
   const x = cv.getContext('2d'), W = cv.width, H = cv.height; x.clearRect(0, 0, W, H);
   const top = 90, bot = 350, lt = 56, rt = 204, lb = 82, rb = 178;
@@ -1388,6 +1711,7 @@ function updateConfetti(dt) {
 
 /* ============================ GUIDE (distance, road route, edge arrow) ============================ */
 const S_ZONE = (() => { const g = ROUTE_SEG[ROUTE_SEG.length - 1]; return g.s0 + (g.a[0] - ZONE.x); })();   // route distance of the EY parking zone
+const S_TAV = ROUTE_SEG[2].s0 + (TAV.zx - ROUTE_SEG[2].a[0]);                                                  // ... and of the RailHouse zone
 function nearestOnRoute(px, pz) {
   let best = 1e9, bs = 0;
   for (const g of ROUTE_SEG) { const t = clamp((px - g.a[0]) * g.dx + (pz - g.a[1]) * g.dz, 0, g.l), d = Math.hypot(px - (g.a[0] + g.dx * t), pz - (g.a[1] + g.dz * t)); if (d < best) { best = d; bs = g.s0 + t; } }
@@ -1399,9 +1723,10 @@ function updateGuide() {
   if (!o || G.loc !== 'ext' || o.x == null) return;
   const p = G.inCar ? G.car : G.foot, straight = dist(p.x, p.z, o.x, o.z);
   guide.dist = straight;
-  if (o.x === ZONE.x && o.z === ZONE.z) {            // driving to the office: follow the roads unless Matt is off cutting across the park
+  const sT = o.x === ZONE.x && o.z === ZONE.z ? S_ZONE : o.x === TAV.zx && o.z === TAV.zz ? S_TAV : null;
+  if (sT != null) {                                   // driving: follow the roads unless Matt is off cutting across the park
     const n = nearestOnRoute(p.x, p.z);
-    if (n.lat < 30 && n.s < S_ZONE) { guide.route = n; guide.dist = Math.max(straight, n.lat + (S_ZONE - n.s)); }
+    if (n.lat < 30 && Math.abs(sT - n.s) > 2 && (sT === S_TAV || n.s < sT)) { guide.route = { s: n.s, sT }; guide.dist = Math.max(straight, n.lat + Math.abs(sT - n.s)); }
   }
 }
 function fmtDist(d) { return d >= 1000 ? (d / 1000).toFixed(1) + ' KM' : (Math.round(d / 10) * 10) + ' M'; }
@@ -1443,7 +1768,10 @@ function updateHUD(dt) {
   setText('clock', fmtClock(G.gm) + ' EST'); setCls($('clock'), 'urgent', !G.badged && T_DEADLINE - G.gm < 15 && G.gm < T_LATE + 1);
   curObj = objective(); setText('mission', curObj.txt);
   updateGuide(); if (guide.dist != null && guide.dist < 15) guide.dist = null; setCls($('dist'), 'hidden', guide.dist == null);
-  if (guide.dist != null) setText('dist', (guide.route ? 'EY OFFICE BY ROAD: ' : G.inCar ? 'EY OFFICE: ' : carInZone() ? 'EY DOOR: ' : 'CAMRY: ') + fmtDist(guide.dist));
+  if (guide.dist != null) setText('dist', (G.epi ? (guide.route ? 'RAILHOUSE BY ROAD: ' : G.inCar ? 'RAILHOUSE: ' : carInTav() ? 'TAVERN DOOR: ' : 'CAMRY: ') : guide.route ? 'EY OFFICE BY ROAD: ' : G.inCar ? 'EY OFFICE: ' : carInZone() ? 'EY DOOR: ' : 'CAMRY: ') + fmtDist(guide.dist));
+  const lapOn = G.loc === 'ext' && G.commuteT == null && !G.epi; setCls($('lap'), 'hidden', !lapOn);
+  if (lapOn) setText('lap', 'COMMUTE ' + fmtSecs(Math.floor(G.runT * 10) / 10) + (ghost.best ? '  ·  RECORD ' + fmtSecs(ghost.best.t) : ''));
+  updateAchBanner(dt);
   updateEdgeArrow();
   setText('keys', G.inCar ? 'W GAS  ·  S REVERSE  ·  A/D STEER  ·  SPACE DRIFT  ·  E EXIT  ·  P PAUSE' : 'WASD MOVE  ·  SHIFT SPRINT  ·  E INTERACT  ·  F FAST-FORWARD  ·  P PAUSE  ·  M MUTE');
   setText('score', 'SCORE: ' + pad4(G.score)); setW('rpg-fill', Math.min(100, G.score / 5000 * 100));
@@ -1484,6 +1812,7 @@ function drawMinimap() {
     x.lineCap = 'round'; x.strokeStyle = '#8a8f99';
     ROADS.forEach(r => { const a = tr(r.a[0], r.a[1]), b = tr(r.b[0], r.b[1]); x.lineWidth = r.w * sc_; x.beginPath(); x.moveTo(a[0], a[1]); x.lineTo(b[0], b[1]); x.stroke(); });
     x.fillStyle = 'rgba(255,230,0,.8)'; poly([[ZONE.x - 8, ZONE.z - 3.5], [ZONE.x + 8, ZONE.z - 3.5], [ZONE.x + 8, ZONE.z + 3.5], [ZONE.x - 8, ZONE.z + 3.5]]); x.fill();
+    if (G.epi) { x.fillStyle = 'rgba(255,122,200,.95)'; poly([[TAV.zx - 8, TAV.zz - 3.5], [TAV.zx + 8, TAV.zz - 3.5], [TAV.zx + 8, TAV.zz + 3.5], [TAV.zx - 8, TAV.zz + 3.5]]); x.fill(); }
     x.fillStyle = '#000'; const cp_ = tr(G.car.x, G.car.z); x.fillRect(cp_[0] - 3, cp_[1] - 3, 6, 6);
     collectibles.forEach(o => { if (o.taken || o.loc !== 'ext') return; const t = tr(o.x, o.z); if (Math.hypot(t[0] - R, t[1] - R) < R - 4) { x.fillStyle = COLL[o.type].mini; x.beginPath(); x.arc(t[0], t[1], 3, 0, TAU); x.fill(); } });
   } else {
@@ -1499,8 +1828,9 @@ function drawMinimap() {
     x.strokeStyle = 'rgba(255,230,0,' + (.55 + .35 * Math.sin(G.t * 6)) + ')'; x.lineWidth = 4; x.setLineDash([8, 6]); x.beginPath();
     if (ext_ && guide.route) {                       // follow the roads: Matt -> nearest road point -> remaining turns -> parking zone
       x.save(); x.beginPath(); x.arc(R, R, R - 4, 0, TAU); x.clip(); x.beginPath(); x.moveTo(R, R);
-      const q = posAtS(guide.route.s), pts = [[q.x, q.z]];
-      ROUTE_SEG.forEach(g => { if (g.s0 > guide.route.s && g.s0 < S_ZONE) pts.push(g.a); }); pts.push([ox, oz]);
+      const q = posAtS(guide.route.s), pts = [[q.x, q.z]], s0 = guide.route.s, s1 = guide.route.sT;
+      const turns = ROUTE_SEG.filter(g => g.s0 > Math.min(s0, s1) && g.s0 < Math.max(s0, s1)); if (s1 < s0) turns.reverse();
+      turns.forEach(g => pts.push(g.a)); pts.push([ox, oz]);
       pts.forEach(pt => { const a = tr(pt[0], pt[1]); x.lineTo(a[0], a[1]); }); x.stroke(); x.restore();
     } else { x.moveTo(R, R); x.lineTo(R + dx, R + dz); x.stroke(); }
     x.setLineDash([]);
@@ -1512,30 +1842,34 @@ function drawMinimap() {
 /* ============================ MAIN UPDATE ============================ */
 function update(dt) {
   G.t += dt;
-  const rate = G.badged ? 1 : 1 / 3;               // 1 real second = 1 in-game minute; the morning commute runs at 1/3 speed (180 real seconds for 7:30 -> 8:30)
+  if (G.epi && G.epi.stage !== 'drive') { updateCall(dt); return; }   // epilogue cards: hold the world still
+  G.runT += dt;
+  const rate = G.badged && !G.epi ? 1 : 1 / 3;      // 1 real second = 1 in-game minute; the commute (and the drive to the date) runs at 1/3 speed
   G.gm += dt * rate;
   if (G.turbo > 0) G.turbo -= dt;
   // events
   if (!G.flags.alert && G.gm >= T_SCRUM_ALERT) { G.flags.alert = true; if (!G.done.scrum) { Snd.alert(); toast('10:15 AM ALERT: HEAD TO THE CONFERENCE ROOM FOR STANDUP!', 3200); } }
   if (!G.flags.lunch && G.gm >= T_LUNCH) { G.flags.lunch = true; if (G.badged) toast('11:00 AM: LUNCH WINDOW OPEN. BEEF AND RICE TIME.', 3000); }
   if (!G.flags.conn && G.gm >= T_CONN) { G.flags.conn = true; if (G.done.copilot) toast('1:30 PM: EY CHRISTMAS CONNECTIONS NOW OPEN AT YOUR LAPTOP.', 3000); }
-  if (!G.flags.call && G.badged && G.gm >= G.callAt && !G.modal && !G.transition) { G.flags.call = true; startCall(); }
+  if (!G.flags.call && G.badged && !G.epi && G.gm >= G.callAt && !G.modal && !G.transition) { G.flags.call = true; startCall(); }
+  if (G.epi && !G.flags.dateLate && G.gm >= 1080) { G.flags.dateLate = true; toast('6:00 PM. ASHLYN IS WAITING. HURRY!', 2600); }
   // hunger (drains from 7:30 until the mandatory lunch is eaten)
   const moving = G.inCar ? false : G.sprinting;
   if (!G.done.lunch) G.hunger = Math.max(0, G.hunger - .4 * (moving ? 1.6 : 1) * dt * rate);
   if (!G.done.lunch && G.hunger < 30) { G.growlT -= dt; if (G.growlT <= 0) { G.growlT = 12; Snd.growl();
     if (!(G.t - (G.lastHungerSay || -99) < 36)) { G.lastHungerSay = G.t; say('Macros dropping... need ground beef and rice...', 3); } } }
   // token cooling
-  if (G.tokenLock > 0) { G.tokenLock -= dt; if (G.tokenLock <= 0) { G.tokenLock = 0; G.token = 60; if (G.coolant) { intr.remove(G.coolant.mesh); G.coolant = null; } toast('RATE LIMIT LIFTED. TOKENS RESET TO 60%.', 2400); } }
+  if (G.tokenLock > 0) { G.tokenLock -= dt; if (G.tokenLock <= 0) { G.tokenLock = 0; G.token = 60; removeCoolant(); toast('RATE LIMIT LIFTED. TOKENS RESET TO 60%.', 2400); } }
   else if (G.t - G.lastTap > .9 && G.token > 0) G.token = Math.max(0, G.token - 4 * dt);
 
   if (G.loc === 'ext') {
     if (G.inCar) updateCar(dt); else { updateFoot(dt); camry.userData.driver.visible = false; }
-    updateActors(dt); updateCones(dt); updatePuffs(dt);
+    updateActors(dt); updateCones(dt); updatePuffs(dt); recordCommute();
     const p = G.inCar ? G.car : G.foot, z = zoneOf(p.x, p.z); if (z !== G.zone) { G.zone = z; toast(ZT[z], 2000); }
   } else {
     updateFoot(dt); updateCones(dt);
   }
+  updateNpcs(dt); updateGhost();
   updateCollectibles(dt);
   cpUpdate(dt); scrumUpdate(dt); updateCall(dt);
   if (camShake > 0) camShake = Math.max(0, camShake - dt * 2.5);
@@ -1543,7 +1877,8 @@ function update(dt) {
   // rings & arrow
   const o = curObj;
   Object.keys(RINGS).forEach(id => { const R = RINGS[id]; R.mesh.visible = G.loc === 'int' && !!(o && o.ring === id) && !G.modal; R.mesh.material.opacity = .55 + .35 * Math.sin(G.t * 5); });
-  zoneMesh.material.opacity = G.loc === 'ext' && !G.done.arrive ? .45 + .25 * Math.sin(G.t * 4) : .0; doorRing.visible = G.loc === 'ext' && carInZone(); doorRing.material.opacity = .5 + .4 * Math.sin(G.t * 6);
+  zoneMesh.material.opacity = G.loc === 'ext' && !G.done.arrive ? .45 + .25 * Math.sin(G.t * 4) : .0; doorRing.visible = G.loc === 'ext' && !G.epi && carInZone(); doorRing.material.opacity = .5 + .4 * Math.sin(G.t * 6);
+  if (G.epi) { tavZone.material.opacity = carInTav() ? .4 : .55 + .25 * Math.sin(G.t * 4); tavRing.visible = carInTav(); tavRing.material.opacity = .5 + .4 * Math.sin(G.t * 6); }
   arrow.visible = !!(o && (o.ring || o.x != null)) && !G.modal;
   if (arrow.visible) {
     const ax = o.ring ? RINGS[o.ring].x : o.x, az = o.ring ? RINGS[o.ring].z : o.z;
@@ -1555,7 +1890,7 @@ function update(dt) {
   // fail / win checks
   if (!G.transition) {
     if (!G.badged && !G.flags.late && G.gm >= T_LATE) { G.flags.late = true; toast('8:30 AM PASSED. NO ARRIVAL BONUS, BUT KEEP GOING!', 3200); }
-    if (G.done.arrive && G.done.scrum && G.done.copilot && G.done.lunch && G.done.conn) win();
+    if (!G.epi && G.done.arrive && G.done.scrum && G.done.copilot && G.done.lunch && G.done.conn) win();
   }
 }
 
@@ -1574,7 +1909,7 @@ function updateCamera(dt, title) {
   } else { const f = G.foot; dp.set(f.x, 21, f.z + 20); dl.set(f.x, 0, f.z - 2); }
   if (camSnap) { camPos.copy(dp); camLook.copy(dl); camSnap = false; }
   else { camPos.lerp(dp, damp(G.inCar && !title ? 7 : 6, dt)); camLook.lerp(dl, damp(10, dt)); }
-  camera.position.copy(camPos); if (camShake > 0 && !reduceMotion()) camera.position.add(_v.set(rr(-1, 1), rr(-1, 1), rr(-1, 1)).multiplyScalar(camShake * .6));
+  camera.position.copy(camPos); if (camShake > 0 && SET.shake && !reduceMotion()) camera.position.add(_v.set(rr(-1, 1), rr(-1, 1), rr(-1, 1)).multiplyScalar(camShake * .6));
   camera.lookAt(camLook); camera.fov = lerp(camera.fov, fov, damp(4, dt)); camera.updateProjectionMatrix();
 }
 
@@ -1604,13 +1939,14 @@ document.addEventListener('visibilitychange', () => {
 const SCRUM_KEYS = { Digit1: 0, Digit2: 1, Digit3: 2, Numpad1: 0, Numpad2: 1, Numpad3: 2 };
 function hotkey(e) {
   const c = e.code;
+  if (panelOpen()) { if (c === 'Escape') { closePanels(); return true; } return c !== 'KeyM' ? true : (toggleMute(), true); }
   if (c === 'KeyM') { if (!e.repeat) toggleMute(); return true; }
   if (G.mode !== 'play') return false;
   if (G.paused) { if (!e.repeat && (c === 'KeyP' || c === 'Escape' || c === 'Enter' || c === 'Space')) setPaused(false); return true; }
   if (c === 'KeyP') { if (!e.repeat) setPaused(true); return true; }
-  if ((call.state === 'ringing' || call.state === 'asking') && (c === 'KeyY' || c === 'KeyN')) {
-    if (!e.repeat) { const b = [...$('call-btns').children].find(el => el.dataset.key === (c === 'KeyY' ? 'Y' : 'N')); if (b) b._fn(); }
-    return true;
+  if (!$('m-call').classList.contains('hidden') && (c === 'KeyY' || c === 'KeyN')) {
+    const b = [...$('call-btns').children].find(el => el.dataset.key === (c === 'KeyY' ? 'Y' : 'N'));
+    if (b) { if (!e.repeat) b._fn(); return true; }
   }
   if (G.modal) {
     const m = G.modal;
@@ -1642,12 +1978,56 @@ function rotateTip() {
   try { if (localStorage.getItem('mgs-rotate-tip')) return; localStorage.setItem('mgs-rotate-tip', '1'); } catch (_) { return; }
   toast('TIP: TURN YOUR PHONE SIDEWAYS FOR A WIDER VIEW', 3200);
 }
-function startGame() {
-  Snd.init(); G.mode = 'play'; setTimeout(rotateTip, 3600); $('title').classList.add('hidden'); $('hud').classList.remove('hidden'); $('controls').classList.remove('hidden');
-  if (G.idleJoy) G.idleJoy(); toast('7:30 AM. RUN TO YOUR BLACK CAMRY!', 3000); camSnap = true; G.zone = 1;
+function startGame(mode) {
+  if (G.mode !== 'title') return; mode = mode === 'free' ? 'free' : 'daily';
+  setupRun(mode); closePanels();
+  Snd.init(); G.mode = 'play'; G.runT = 0; setTimeout(rotateTip, 3600); $('title').classList.add('hidden'); $('hud').classList.remove('hidden'); $('controls').classList.remove('hidden');
+  if (G.idleJoy) G.idleJoy(); toast(mode === 'daily' ? 'DAILY SHIFT ' + dayLabel(RUN.key) + ': 7:30 AM. RUN TO YOUR BLACK CAMRY!' : '7:30 AM. RUN TO YOUR BLACK CAMRY!', 3000); camSnap = true; G.zone = 1;
 }
-$('start-btn').addEventListener('pointerdown', e => { e.preventDefault(); startGame(); });
-$('start-btn').addEventListener('click', () => { if (G.mode === 'title') startGame(); });
+const startBtn = (id, mode) => { $(id).addEventListener('pointerdown', e => { e.preventDefault(); startGame(mode); }); $(id).addEventListener('click', () => startGame(mode)); };
+startBtn('start-btn', 'daily'); startBtn('free-btn', 'free');
+
+/* ---- title screen: today's shift, records, achievements ---- */
+function renderTitle() {
+  const b = loadBest(), d = loadDaily()[todayKey()];
+  $('start-btn').innerHTML = 'DAILY SHIFT &middot; ' + dayLabel(todayKey()) + '<small>Same puzzles for everyone today</small>';
+  const lines = [];
+  if (d) lines.push("TODAY'S BEST: " + d.score.toLocaleString('en-US') + ' (' + d.rank + ')');
+  if (b) lines.push('ALL-TIME BEST: ' + b.score.toLocaleString('en-US'));
+  if (ghost.best) lines.push('COMMUTE RECORD: ' + fmtSecs(ghost.best.t));
+  $('best-line').innerHTML = lines.join('<br>'); $('best-line').classList.toggle('hidden', !lines.length);
+  renderAchPanel();
+}
+renderTitle();
+
+/* ---- settings and achievements panels ---- */
+const SETTING_OPTS = {
+  vol: [[25, 'LOW'], [50, 'MED'], [75, 'HIGH'], [100, 'MAX']],
+  steer: [[.75, 'GENTLE'], [1, 'NORMAL'], [1.3, 'SHARP']],
+  lefty: [[false, 'RIGHT THUMB'], [true, 'LEFT THUMB']],
+  bigbtn: [[false, 'NORMAL'], [true, 'LARGE']],
+  ghost: [[true, 'ON'], [false, 'OFF']],
+  shake: [[true, 'ON'], [false, 'OFF']]
+};
+function applySettings() {
+  document.body.classList.toggle('lefty', !!SET.lefty); document.body.classList.toggle('bigbtn', !!SET.bigbtn);
+  Snd.applyLevel(); if (G.idleJoy) setTimeout(G.idleJoy, 0);
+}
+function renderSettings() {
+  document.querySelectorAll('#settings .seg').forEach(seg => {
+    const k = seg.dataset.k; seg.innerHTML = '';
+    SETTING_OPTS[k].forEach(([v, label]) => { const b = document.createElement('button'); b.textContent = label; if (SET[k] === v) b.className = 'on';
+      b.addEventListener('click', () => { SET[k] = v; saveSettings(); applySettings(); renderSettings(); if (k === 'vol') { Snd.init(); Snd.coin(); } }); seg.appendChild(b); });
+  });
+}
+function openPanel(id) { closePanels(); $(id).classList.remove('hidden'); if (id === 'settings') renderSettings(); else renderAchPanel(); }
+function closePanels() { ['settings', 'ach-panel'].forEach(id => $(id).classList.add('hidden')); }
+const panelOpen = () => !$('settings').classList.contains('hidden') || !$('ach-panel').classList.contains('hidden');
+$('set-btn').addEventListener('click', () => openPanel('settings'));
+$('pause-set').addEventListener('click', () => openPanel('settings'));
+$('ach-btn').addEventListener('click', () => openPanel('ach-panel'));
+document.querySelectorAll('.panel .close').forEach(b => b.addEventListener('click', closePanels));
+applySettings();
 window.addEventListener('pointerdown', () => Snd.init(), { passive: true });
 
 let last = performance.now(), mmT = 0;
@@ -1670,6 +2050,8 @@ function frame(now) {
   if (G.mode === 'play' && G.paused) { renderer.render(scene, camera); return; }
   if (G.mode === 'play') {
     update(dt);
+    const night = updateSky(G.gm), beam = camry.userData.beam;
+    beam.visible = night > .15 && G.loc === 'ext'; beam.material.opacity = night * .5;
     if (G.mode === 'play') {
       // visuals follow state
       if (G.loc === 'int' && matt.parent !== intr) intr.add(matt);
@@ -1678,7 +2060,7 @@ function frame(now) {
       const pt = G.hunger < 30 && !G.done.lunch ? 1 : 0; matt.userData.spr.visible = !G.inCar;
     }
   } else if (G.mode === 'title') {
-    G.t += dt; matt.position.set(G.foot.x, 0, G.foot.z); poseMatt(dt); updateCamera(dt, true);
+    G.t += dt; updateSky(G.gm); matt.position.set(G.foot.x, 0, G.foot.z); poseMatt(dt); updateCamera(dt, true);
     camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h;
   } else {
     G.t += dt; updateConfetti(dt); if (G.rpgCanvas && G.rpgCanvas.isConnected) drawRPG(G.rpgCanvas, G.t);
@@ -1737,16 +2119,16 @@ function mergeStatic(root, skip, cell) {
   const extDynamic = new Set(ext.children);                        // camry, smoke puffs: added before the world is built
   buildExterior(); extDynamic.add(zoneMesh); extDynamic.add(doorRing);
   G.mergeStats = { ext: mergeStatic(ext, extDynamic, 120) };
-  buildCones(); buildCollectibles(); buildTraffic();
+  buildCones(); buildTraffic();
   buildInterior();
   G.mergeStats.int = mergeStatic(intr, new Set([turnArm, ...Object.values(RINGS).map(R => R.mesh)]), 1e6);
-  buildInteriorCollectibles();
+  buildCoworkers();
 }
 camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; camry.userData.driver.visible = false;
 matt.position.set(G.foot.x, 0, G.foot.z); matt.rotation.y = G.foot.h;
 resize(); camSnap = true;
-window.MGS = { G, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
+window.MGS = { G, RUN, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
 requestAnimationFrame(frame);
 window.MGS_BOOTED = true;
-try { if (sessionStorage.getItem('mgs-retry') === '1') { sessionStorage.removeItem('mgs-retry'); startGame(); } } catch (_) {}
+try { const m = sessionStorage.getItem('mgs-retry'); if (m) { sessionStorage.removeItem('mgs-retry'); startGame(m === 'free' ? 'free' : 'daily'); } } catch (_) {}
 })();

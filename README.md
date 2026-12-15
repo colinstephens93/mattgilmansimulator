@@ -15,6 +15,7 @@ Pure static client-side app. No build step, no backend.
 - `index.html` - viewport setup, HUD layout, mini-game modals, script imports
 - `style.css` - arcade UI, responsive touch controls, safe-area handling
 - `game.js` - Three.js world, Camry physics, walkable EY office, clock, mini-games, Web Audio synth
+- `content.js` - the editable joke content: Connections groups, standup rounds, Copilot diffs (see "Editing the content" below)
 - `vendor/three.r128.min.js` - Three.js r128, bundled (byte-identical to the cdnjs copy, MIT licence header inside) so the game never depends on a third-party CDN
 - `manifest.webmanifest`, `icons/` - Home Screen / install icons and full-screen launch settings
 - `matt.png` - Matt's headshot (HUD reaction portrait, 3D nameplate billboard, title and victory screens). If it is missing or renamed, a canvas cartoon avatar is used instead.
@@ -54,15 +55,38 @@ On a computer with a mouse and keyboard the on-screen stick and buttons are repl
 - While driving to the office, the minimap's dashed guide line follows the roads; if you leave the road to cut across Cascades Park it points straight at the office instead.
 - When the objective is off-screen, a pulsing arrow at the edge of the screen points toward it.
 
-### Best score and sharing
+### Daily Shift and Free Play
 
-Your best score and rank are saved on the device and shown on the title screen. The results screen calls out a new personal best and has a **Share score** button (the share sheet on iPhone, copy to clipboard elsewhere).
+The title screen offers two ways to clock in:
+
+- **Daily Shift** uses today's date to pick the Connections groups, the three standup rounds, the order of the Copilot diffs, where the pickups are scattered, and when Ashlyn calls. Everyone who plays on the same day gets the same shift, so scores are directly comparable. Your best score for each day is saved.
+- **Free Play** picks all of that at random each run.
+
+### Best score, achievements and sharing
+
+Your all-time best, today's Daily Shift best and your commute record are saved on the device and shown on the title screen. The results screen calls out new bests and lists any achievements you unlocked.
+
+**Share result card** builds an image of the run (rank stamp, score, Matt's photo, the RPG for an S-rank, and a few stats). On iPhone it opens the share sheet with the image attached; on a laptop it shows the card with **Save image** and **Copy score text** buttons.
+
+There are 16 **achievements** (Early Bird, Speed Commuter, Cone Zone, Perfect Connections, Date Night and more). Open the list from the title screen. Unlocking one mid-run shows a banner.
+
+### Commute record and ghost car
+
+The time from clocking in to parking in the yellow zone is your commute. A timer under the mission shows it while you drive, and your fastest commute is saved. On later runs a see-through **ghost Camry** replays that record drive so you can race it. You can turn the ghost off in Settings.
+
+### Settings
+
+Open **Settings** from the title screen or the pause menu: volume, steering sensitivity (gentle, normal, sharp), joystick side (swap the stick and buttons for left-thumb play), button size (large buttons for bigger thumbs), ghost car on or off, and screen shake on or off. Settings are saved on the device.
 
 There are no fail states: nothing in the game busts Matt or ends the run early. Missing a window only costs bonus points, and the game ends when all five objectives are done.
 
-## Random event
+## Ashlyn's call and date night
 
-Sometime between roughly 9:20 AM and 3:10 PM (once Matt has badged in) Ashlyn from RailHouse Tavern calls and asks him out. He can answer and accept (+300) or politely decline (+150). Declining the ringing call, or letting it ring for 20 seconds, sends it to voicemail (no points). None of it affects whether you can finish the day.
+Sometime between roughly 9:20 AM and 1:00 PM (once Matt has badged in) Ashlyn from RailHouse Tavern calls and asks him out. He can answer and accept (+300) or politely decline (+150). Declining the ringing call, or letting it ring for 20 seconds, sends it to voicemail (no points). The call always comes before the day can end; if Matt finishes everything first, it rings as he clocks out.
+
+If he accepted, clocking out at 5:00 PM offers an optional **evening epilogue**: Matt walks out to the Camry and drives to RailHouse Tavern (on the road past Cascades Park) as the sun sets and the headlights come on. Park in the pink zone and meet Ashlyn at the door by 6:00 PM for an on-time bonus (arriving later still earns a little), then choose a drink. You can also skip straight to your results.
+
+The sky follows the clock: a sunrise during the commute, full daylight by 8:30, and golden light through the office windows in the afternoon.
 
 ## Workday timeline
 
@@ -76,12 +100,13 @@ Sometime between roughly 9:20 AM and 3:10 PM (once Matt has badged in) Ashlyn fr
 | 10:15 - 11:00 AM | Backup Scrum Facilitator standup (3 rounds, 4 seconds each) |
 | 11:00 AM - 1:30 PM | Microwave and eat the mandatory ground beef and rice |
 | 1:30 - 5:00 PM | EY Christmas Connections |
+| 5:00 - 6:00 PM | Optional: date night at RailHouse Tavern (only if Matt accepted the date) |
 
 When nothing is available until the next event, a **Fast-Forward** button appears and pays out bonus points for each minute saved.
 
 ### Meters
 
-- **Copilot Tokens:** +8% per approved diff, +35% for approving a hallucinated one, cools at 4% per second when you pause. At 100% the laptop locks for 12 seconds, unless you sprint to the floating **Credit Request from Amy Jones**, which replenishes your tokens and awards credits (bonus points). The lock lifts on its own either way.
+- **Copilot Tokens:** +8% per approved diff, +35% for approving a hallucinated one, cools at 4% per second when you pause. At 100% the laptop locks for 12 seconds, unless you sprint to **Amy Jones**, who appears somewhere in the office holding a floating Credit Request; grabbing it replenishes your tokens and awards credits (bonus points). The lock lifts on its own either way.
 - **Hunger:** drains 0.4% per second (faster while sprinting) until lunch is eaten. Under 30% you slow down and your stomach growls. At 0% Matt stays slowed until he eats. Eating lunch grants the golden "Clean Bulk" speed buff.
 
 ### Scoring and ranks
@@ -93,6 +118,20 @@ Objectives, arrival time, cones launched, Capitol drifts, collectibles (Golden T
 | S | 5,000+ | THE RPG unlocked, confetti and fanfare |
 | A | 3,000 - 4,999 | Promoted, but no RPG |
 | Clocked Out | under 3,000 | All five objectives done, no promotion |
+
+## The office
+
+The EY office has coworkers: three heads-down at their desks, two already waiting in the conference room for standup, and one doing laps of the floor with a coffee. The back wall has windows onto College Ave that change colour with the time of day.
+
+## Editing the content
+
+`content.js` holds the jokes, so you can change them without touching the game code:
+
+- `connections`: each group has a `name` and exactly 4 `items`. Each shift uses 4 groups. Keep items short (they sit on small tiles), and don't reuse an item in two groups (a group that repeats an item already chosen is skipped).
+- `standup`: each round has `who`, `say`, the right reply `ok`, and exactly 2 wrong replies in `bad`. Each shift uses 3.
+- `copilotValid` / `copilotTraps`: `[title, diff]` pairs. Start diff lines with `+` or `-` and separate lines with `\n`. About 1 in 5 cards is a trap.
+
+Changing these lists changes which puzzles each Daily Shift date gets, so edit them before people compare scores for a day rather than during it.
 
 ## Running locally
 

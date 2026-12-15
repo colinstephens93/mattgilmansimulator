@@ -33,6 +33,7 @@
     <div id="clock">07:30 AM EST</div>
     <div id="mission">GET TO YOUR BLACK CAMRY</div>
     <div id="dist" class="hidden"></div>
+    <div id="lap" class="hidden"></div>
     <div id="chips">
       <span data-k="arrive">ARRIVE</span><span data-k="copilot">COPILOT</span><span data-k="scrum">SCRUM</span><span data-k="lunch">LUNCH</span><span data-k="conn">CONNECT</span>
     </div>
@@ -59,6 +60,7 @@
   <div id="speech" class="hidden"></div>
   <div id="edge-arrow" class="hidden"><svg viewBox="0 0 40 40"><path d="M8 6 L34 20 L8 34 L15 20 Z" fill="#ffe600" stroke="#000" stroke-width="3" stroke-linejoin="round"/></svg></div>
   <div id="popups"></div>
+  <div id="ach-pop" class="hidden"><small>ACHIEVEMENT UNLOCKED</small><b id="ach-name"></b></div>
 </div>
 
 <!-- ============ CONTROLS ============ -->
@@ -126,6 +128,7 @@
     <p>The clock is stopped. Take your time.</p>
     <button id="resume-btn" class="gbtn green wide">RESUME<span class="kh">P / ESC</span></button>
     <button id="pause-mute" class="gbtn blue wide">SOUND: ON</button>
+    <button id="pause-set" class="gbtn blue wide">SETTINGS</button>
   </div>
 </div>
 
@@ -142,9 +145,14 @@
       <li><b>Drive:</b> stick to steer, push it forward (or hold GAS) to go, BRAKE to drift</li>
       <li><b>Walk:</b> stick to move, SPRINT to hurry, INTERACT near glowing rings</li>
       <li><b>Survive:</b> keep Copilot tokens under 100% and never skip the beef and rice</li>
+      <li><b>Date night:</b> say yes to Ashlyn's call and drive to RailHouse Tavern after work</li>
     </ul>
     <p id="best-line" class="hidden"></p>
-    <button id="start-btn" class="gbtn green wide">TAP TO CLOCK IN</button>
+    <div class="start-row">
+      <button id="start-btn" class="gbtn green wide">DAILY SHIFT<small>Same puzzles for everyone today</small></button>
+      <button id="free-btn" class="gbtn blue wide">FREE PLAY<small>A random day</small></button>
+    </div>
+    <div class="menu-row"><button id="ach-btn" class="linkbtn">ACHIEVEMENTS</button><button id="set-btn" class="linkbtn">SETTINGS</button></div>
     <p id="a2hs" class="small hidden">On iPhone: tap Share, then <b>Add to Home Screen</b> to play full-screen without the browser bars.</p>
     <p class="small">Desktop: WASD / arrows move &middot; W gas &middot; Space brake &middot; Shift sprint &middot; E interact/exit &middot; P or Esc pause &middot; M mute &middot; F fast-forward</p>
   </div>
@@ -152,6 +160,29 @@
 
 <!-- ============ END ============ -->
 <div id="end" class="screen hidden"><div id="end-card"></div></div>
+
+<!-- ============ PANELS ============ -->
+<div id="settings" class="panel-wrap hidden"><div class="panel">
+  <h2>SETTINGS</h2>
+  <div class="row"><label>Volume</label><div class="seg" data-k="vol"></div></div>
+  <div class="row"><label>Steering</label><div class="seg" data-k="steer"></div></div>
+  <div class="row"><label>Joystick side</label><div class="seg" data-k="lefty"></div></div>
+  <div class="row"><label>Button size</label><div class="seg" data-k="bigbtn"></div></div>
+  <div class="row"><label>Ghost car (your best commute)</label><div class="seg" data-k="ghost"></div></div>
+  <div class="row"><label>Screen shake</label><div class="seg" data-k="shake"></div></div>
+  <button class="gbtn green wide close">DONE</button>
+</div></div>
+<div id="ach-panel" class="panel-wrap hidden"><div class="panel">
+  <h2>ACHIEVEMENTS <span id="ach-count"></span></h2>
+  <ul id="ach-list"></ul>
+  <button class="gbtn green wide close">DONE</button>
+</div></div>
+<div id="share-view" class="panel-wrap hidden"><div class="panel">
+  <h2>YOUR RESULT CARD</h2>
+  <img id="sv-img" alt="Result card">
+  <div class="end-btns"><a id="sv-save" class="gbtn green wide" download="matt-gilman-simulator.jpg">SAVE IMAGE</a><button id="sv-copy" class="gbtn blue wide">COPY SCORE TEXT</button></div>
+  <button id="sv-close" class="linkbtn">CLOSE</button>
+</div></div>
 
 <!-- ============ LOAD FAILURE ============ -->
 <div id="boot-error" class="screen hidden">
@@ -183,6 +214,7 @@
 })();
 </script>
 <script src="vendor/three.r128.min.js"></script>
+<script src="content.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

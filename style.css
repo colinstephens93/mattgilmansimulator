@@ -335,3 +335,75 @@ body.kbd .gbtn.pulse{animation:pulse2 .9s infinite}
   #fade{transition:none}
   #portrait.sweaty .sweat{display:block;opacity:.8}
 }
+
+/* ---------- Title: shift choice, menus ---------- */
+.start-row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.start-row .gbtn{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:180px}
+.start-row .gbtn small{font-family:Arial,sans-serif;font-weight:700;font-size:10px;opacity:.85;text-shadow:none}
+#start-btn{font-size:17px;padding:12px 20px}
+#free-btn{font-size:15px;padding:12px 18px}
+.menu-row{display:flex;gap:18px;justify-content:center;margin-top:10px}
+.linkbtn{background:none;border:none;color:#cfe0ff;font-size:12px;letter-spacing:.5px;text-decoration:underline;text-underline-offset:3px;padding:8px 4px;min-height:36px}
+.linkbtn:active{color:var(--ey)}
+#best-line{line-height:1.5}
+
+/* ---------- Commute timer, achievement banner ---------- */
+#lap{background:#0b1220d9;color:#8fe3ff;border:1px solid #8fe3ff88;border-radius:6px;padding:2px 8px;font-size:10px;letter-spacing:.5px}
+#ach-pop{position:absolute;left:50%;bottom:calc(150px + var(--safe-b));transform:translateX(-50%);background:linear-gradient(#ffe600,#ffb800);color:#000;border:3px solid #000;border-radius:12px;padding:6px 16px;text-align:center;box-shadow:0 6px 0 #0008;animation:achin .35s ease-out}
+#ach-pop small{display:block;font-size:9px;letter-spacing:1px}
+#ach-pop b{font-size:16px}
+@keyframes achin{from{transform:translate(-50%,30px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
+
+/* ---------- Panels (settings, achievements, share card) ---------- */
+.panel-wrap{position:fixed;inset:0;z-index:70;background:#0b1220e6;display:flex;align-items:center;justify-content:center;
+  padding:calc(10px + var(--safe-t)) calc(10px + var(--safe-r)) calc(10px + var(--safe-b)) calc(10px + var(--safe-l));overflow-y:auto;touch-action:pan-y}
+.panel{width:min(460px,100%);margin:auto;background:#0e1626;border:3px solid #fff;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px;align-items:stretch;text-align:center;touch-action:pan-y}
+.panel h2{margin:0;color:var(--ey);font-size:20px;letter-spacing:1px}
+.panel h2 span{color:#fff;font-size:14px}
+.panel .row{display:flex;flex-direction:column;gap:5px;text-align:left}
+.panel label{font-family:Arial,sans-serif;font-weight:800;font-size:12px;color:#cfe0ff}
+.seg{display:flex;border:2px solid #ffffff55;border-radius:10px;overflow:hidden}
+.seg button{flex:1;background:#18233a;color:#fff;border:none;border-right:1px solid #ffffff33;font-size:11px;min-height:40px;padding:4px 2px}
+.seg button:last-child{border-right:none}
+.seg button.on{background:var(--ey);color:#000}
+.panel .gbtn.close{align-self:center;min-width:160px}
+#ach-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;text-align:left}
+#ach-list li{background:#18233a;border:2px solid #ffffff22;border-radius:9px;padding:6px 10px;opacity:.6;display:flex;flex-direction:column}
+#ach-list li b{font-size:12px;color:#9fb3d9}
+#ach-list li span{font-family:Arial,sans-serif;font-weight:700;font-size:11px;color:#cfe0ff}
+#ach-list li.got{opacity:1;border-color:var(--ey)}
+#ach-list li.got b{color:var(--ey)}
+#ach-list li.got b::before{content:"\2713  "}
+#sv-img{width:100%;max-height:60vh;max-height:60dvh;object-fit:contain;border-radius:8px;background:#000}
+a.gbtn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+
+/* ---------- End screen extras ---------- */
+.modetag{font-size:12px;color:#cfe0ff;letter-spacing:1px;margin-bottom:6px}
+.best.stats{color:#8fe3ff}
+.ach-new{margin:8px 0 0;display:flex;flex-wrap:wrap;gap:5px;justify-content:center;align-items:center}
+.ach-new b{width:100%;font-size:11px;color:#cfe0ff;letter-spacing:1px}
+.ach-new span{background:var(--ey);color:#000;border:2px solid #000;border-radius:8px;padding:3px 8px;font-size:11px}
+#menu-btn{margin-top:6px}
+
+/* ---------- Left-thumb layout ---------- */
+body.lefty #joy-zone{left:auto;right:var(--safe-r)}
+body.lefty #btns-drive,body.lefty #btns-foot{right:auto;left:calc(14px + var(--safe-l));flex-direction:row-reverse}
+body.lefty #btns-foot{flex-direction:row-reverse}
+@media (orientation:portrait){
+  body.lefty #btns-foot{flex-direction:column;align-items:flex-start}
+  body.lefty #btn-exit{right:auto;left:13px}
+}
+
+/* ---------- Large buttons ---------- */
+body.bigbtn .gbtn:not(.wide){width:82px;height:82px;font-size:12px}
+body.bigbtn .gbtn.big{width:112px;height:112px;font-size:15px}
+body.bigbtn #btn-act{height:112px;max-width:150px;font-size:13px}
+@media (orientation:portrait){ body.bigbtn #btns-drive{padding-top:96px} body.bigbtn #joy-zone{width:min(50%,calc(100% - 236px))} }
+@media (orientation:landscape) and (max-height:480px){
+  body.bigbtn .gbtn:not(.wide){width:72px;height:72px}
+  body.bigbtn .gbtn.big{width:98px;height:98px}
+  body.bigbtn #btn-act{height:98px}
+}
+body.bigbtn.kbd #btn-act,body.bigbtn.kbd #btn-exit{width:max-content;height:auto}
+
+@media (prefers-reduced-motion: reduce){ #ach-pop,.ach-new span{animation:none!important} }
