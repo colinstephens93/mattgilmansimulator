@@ -577,11 +577,58 @@ function addOak(x, z, s = 1) {
   for (let i = 0; i < 6; i++) { const a = i * 1.05, m = box(.18, 2.2 * s, .18, 0xaebd96); m.position.set(Math.cos(a) * 2.6 * s, 4.3 * s, Math.sin(a) * 2.6 * s); g.add(m); }
   g.position.set(x, 0, z); ext.add(g); extC.circles.push({ x, z, r: .9 * s });
 }
-function addPalm(x, z) {
-  const g = new THREE.Group(); const t = cyl(.3, .5, 9, 6, 0x8a6a45); t.position.y = 4.5; t.rotation.z = .08; g.add(t);
-  for (let i = 0; i < 7; i++) { const f = new THREE.Mesh(new THREE.ConeGeometry(.55, 5, 4), M(0x2c9a4b)); const a = i / 7 * TAU;
-    f.position.set(Math.cos(a) * 1.6 + .4, 9.2, Math.sin(a) * 1.6); f.rotation.z = Math.cos(a) * 1.25 - 1.57 * 0; f.rotation.x = -Math.sin(a) * 1.25; f.scale.y = 1; g.add(f); }
-  g.position.set(x, 0, z); ext.add(g); extC.circles.push({ x, z, r: .6 });
+const PALM_SPOTS = [];
+function addPalm(x, z) { PALM_SPOTS.push({ x, z }); extC.circles.push({ x, z, r: .6 }); }
+// Fallback palm: the original code-built tree, only used if the Blender GLB cannot load.
+function buildCodePalms() {
+  const g = new THREE.Group();
+  PALM_SPOTS.forEach(({ x, z }) => {
+    const p = new THREE.Group(), t = cyl(.3, .5, 9, 6, 0x8a6a45); t.position.y = 4.5; t.rotation.z = .08; p.add(t);
+    for (let i = 0; i < 7; i++) { const f = new THREE.Mesh(new THREE.ConeGeometry(.55, 5, 4), M(0x2c9a4b)); const a = i / 7 * TAU;
+      f.position.set(Math.cos(a) * 1.6 + .4, 9.2, Math.sin(a) * 1.6); f.rotation.z = Math.cos(a) * 1.25; f.rotation.x = -Math.sin(a) * 1.25; p.add(f); }
+    p.position.set(x, 0, z); g.add(p);
+  });
+  markShadows(g);
+  mergeStatic(g, new Set(), 120);
+  ext.add(g); palmSource = 'code';
+}
+// Hero palm from Blender: one loaded model cloned to every palm spot, re-materialed to the game's shared
+// Lambert palette and merged by material/cell so the whole grove costs only a handful of draw calls.
+function buildGltfPalms(gltf) {
+  const root = gltf && gltf.scene;
+  if (!root) return false;
+  const trunkM = M(0x8a6a45), frondM = M(0x2c9a4b);
+  let meshes = 0;
+  root.traverse(o => {
+    if (!o.isMesh) return; meshes++;
+    const n = ((o.material && o.material.name) || '').toLowerCase();
+    o.material = n.indexOf('trunk') >= 0 ? trunkM : frondM;
+    o.castShadow = true; o.receiveShadow = true;
+  });
+  if (!meshes) return false;
+  const g = new THREE.Group();
+  PALM_SPOTS.forEach(({ x, z }, i) => {
+    const c = root.clone(true), s = 0.92 + ((i * 37) % 17) / 100;
+    c.position.set(x, 0, z); c.rotation.y = (i * 2.399) % TAU; c.scale.setScalar(s);
+    g.add(c);
+  });
+  mergeStatic(g, new Set(), 120);
+  ext.add(g); palmSource = 'gltf';
+  return true;
+}
+let palmsReady = false, palmSource = 'none';
+function loadPalmAsset() {
+  if (palmsReady) return;
+  const fallback = () => { if (palmsReady) return; palmsReady = true; if (PALM_SPOTS.length) buildCodePalms(); };
+  if (!PALM_SPOTS.length) { palmsReady = true; return; }
+  if (typeof THREE.GLTFLoader !== 'function') { fallback(); return; }
+  try {
+    new THREE.GLTFLoader().load('assets/palm.glb', gltf => {
+      if (palmsReady) return;
+      palmsReady = true;
+      try { if (!buildGltfPalms(gltf)) buildCodePalms(); } catch (e) { buildCodePalms(); }
+    }, undefined, fallback);
+  } catch (e) { fallback(); }
 }
 function labelPlane(text, w, h, bg, fg, sub) {
   const tex = textTex(512, Math.round(512 * h / w), (x, W, H) => {
@@ -2810,10 +2857,11 @@ function mergeStatic(root, skip, cell) {
   G.mergeStats.int = mergeStatic(intr, new Set([turnArm, ...Object.values(RINGS).map(R => R.mesh)]), 1e6);
   buildCoworkers();
 }
+loadPalmAsset();
 camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; camry.userData.driver.visible = false; applyLook(garage);
 matt.position.set(G.foot.x, 0, G.foot.z); matt.rotation.y = G.foot.h;
 resize(); camSnap = true;
-window.MGS = { garage, gar, garageOpen, garageClose, applyLook, G, RUN, SIDE, NIGHT, WX, ph, photoEnter, photoExit, photoShoot, nearMiss, crash, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
+window.MGS = { palms: () => ({ ready: palmsReady, spots: PALM_SPOTS.length, source: palmSource }), garage, gar, garageOpen, garageClose, applyLook, G, RUN, SIDE, NIGHT, WX, ph, photoEnter, photoExit, photoShoot, nearMiss, crash, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
 requestAnimationFrame(frame);
 window.MGS_BOOTED = true;
 try { const m = sessionStorage.getItem('mgs-retry'); if (m) { sessionStorage.removeItem('mgs-retry'); startGame(m === 'free' ? 'free' : 'daily'); } } catch (_) {}
