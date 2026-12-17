@@ -189,7 +189,7 @@ function portraitSource() {
 // The authored palette is sRGB, so convert colours once to linear for the lit pipeline.
 const lin = hex => new THREE.Color(hex).convertSRGBToLinear();
 const canvas = $('game');
-let renderer;
+let renderer, composer = null, bloomPass = null;
 try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); }
 catch (e) { if (window.MGS_FAIL) window.MGS_FAIL('webgl'); return; }
 // phones can drop the GL context after sleeping; allow the browser to restore it, and offer a reload if it doesn't come back
@@ -2615,7 +2615,7 @@ const zoomPhoto = k => { ph.dist = clamp(ph.dist * k, 4, 90); };
   el.addEventListener('wheel', e => { e.preventDefault(); zoomPhoto(1 + clamp(e.deltaY, -100, 100) * .0012); }, { passive: false });
 })();
 function photoShoot() {
-  updatePhoto(0); renderer.render(scene, camera);
+  updatePhoto(0); renderScene(0);
   const src = renderer.domElement, W = src.width, H = src.height, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const x = cv.getContext('2d'); x.drawImage(src, 0, 0);
   const m = PHF[ph.f].m;
@@ -2779,6 +2779,7 @@ function hotkey(e) {
 /* ============================ START / LOOP ============================ */
 function resize() {
   const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  if (composer) composer.setSize(w, h);
   const cv = $('confetti'); if (confetti) { cv.width = w; cv.height = h; }
 }
 window.addEventListener('resize', resize); window.addEventListener('orientationchange', () => setTimeout(resize, 200));
@@ -2853,20 +2854,53 @@ let last = performance.now(), mmT = 0;
 const DPR_MAX = Math.min(window.devicePixelRatio || 1, 2), DPR_MIN = Math.min(1.25, DPR_MAX);
 const fpsWin = { t: 0, n: 0, slow: 0, fast: 0, bad: false };
 G.dpr = DPR_MAX;
+// quality tiers: 2 = full post (bloom), 1 = plain renderer (bloom bypassed), 0 = plain renderer after lowest DPR step.
+// Mobile is capped at tier 1 so Safari never has to run the post chain; desktop starts at the full tier.
+const POST_CAPABLE = !MOBILE_GFX && !!(THREE.EffectComposer && THREE.RenderPass && THREE.ShaderPass && THREE.UnrealBloomPass && THREE.CopyShader && THREE.LuminosityHighPassShader);
+const QUALITY = { tier: POST_CAPABLE ? 2 : 1, max: POST_CAPABLE ? 2 : 1 };
+function setQualityTier(t) { QUALITY.tier = clamp(t | 0, 0, QUALITY.max); return QUALITY.tier; }
+function initPost() {
+  if (!POST_CAPABLE) return;
+  composer = new THREE.EffectComposer(renderer);
+  // The scene is rendered with the Phase 1 ACES+sRGB pipeline directly into these sRGB targets,
+  // and the final copy pass writes those display values raw (no second tone map / gamma pass).
+  composer.renderTarget1.texture.encoding = THREE.sRGBEncoding;
+  composer.renderTarget2.texture.encoding = THREE.sRGBEncoding;
+  composer.addPass(new THREE.RenderPass(scene, camera));
+  bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .42, .48, .89);
+  composer.addPass(bloomPass);
+  composer.addPass(new THREE.ShaderPass(THREE.CopyShader));
+  composer.setSize(innerWidth, innerHeight);
+  setQualityTier(QUALITY.max);
+}
+function renderScene(dt) {
+  if (composer && QUALITY.tier >= 2) composer.render(dt);
+  else renderer.render(scene, camera);
+}
 function trackFps(raw) {
-  if (DPR_MAX <= 1 || G.mode !== 'play' || G.paused) return;
+  if (G.mode !== 'play' || G.paused) return;
   if (raw > .25) fpsWin.bad = true;                  // a hitch (tab switch, alert): ignore this window
   fpsWin.t += raw; fpsWin.n++; if (fpsWin.t < 2) return;
   const fps = fpsWin.n / fpsWin.t, bad = fpsWin.bad; fpsWin.t = fpsWin.n = 0; fpsWin.bad = false; if (bad) return;
-  if (fps < 40) { fpsWin.fast = 0; if (++fpsWin.slow >= 2 && G.dpr > DPR_MIN) { G.dpr = Math.max(DPR_MIN, G.dpr - .25); renderer.setPixelRatio(G.dpr); if (shadowRes > 1024) setShadowRes(1024); fpsWin.slow = 0; } }
-  else if (fps > 55) { fpsWin.slow = 0; if (++fpsWin.fast >= 4 && G.dpr < DPR_MAX) { G.dpr = Math.min(DPR_MAX, G.dpr + .25); renderer.setPixelRatio(G.dpr); if (G.dpr >= DPR_MAX && shadowRes < SHADOW_MAX) setShadowRes(SHADOW_MAX); fpsWin.fast = 0; } }
-  else fpsWin.slow = fpsWin.fast = 0;
+  if (fps < 40) { fpsWin.fast = 0;
+    if (++fpsWin.slow >= 2) {
+      if (QUALITY.tier > 0) QUALITY.tier--;
+      if (DPR_MAX > 1 && G.dpr > DPR_MIN) { G.dpr = Math.max(DPR_MIN, G.dpr - .25); renderer.setPixelRatio(G.dpr); if (composer) composer.setPixelRatio(G.dpr); if (shadowRes > 1024) setShadowRes(1024); }
+      fpsWin.slow = 0;
+    }
+  } else if (fps > 55) { fpsWin.slow = 0;
+    if (++fpsWin.fast >= 4) {
+      if (DPR_MAX > 1 && G.dpr < DPR_MAX) { G.dpr = Math.min(DPR_MAX, G.dpr + .25); renderer.setPixelRatio(G.dpr); if (composer) composer.setPixelRatio(G.dpr); if (G.dpr >= DPR_MAX && shadowRes < SHADOW_MAX) setShadowRes(SHADOW_MAX); }
+      else if (QUALITY.tier < QUALITY.max) QUALITY.tier++;
+      fpsWin.fast = 0;
+    }
+  } else fpsWin.slow = fpsWin.fast = 0;
 }
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = (now - last) / 1000, dt = Math.min(.05, raw); last = now; trackFps(raw);
-  if (G.mode === 'play' && ph.on) { updatePhoto(dt); updateSunShadow(); renderer.render(scene, camera); return; }
-  if (G.mode === 'play' && G.paused) { updateSunShadow(); renderer.render(scene, camera); return; }
+  if (G.mode === 'play' && ph.on) { updatePhoto(dt); updateSunShadow(); renderScene(dt); return; }
+  if (G.mode === 'play' && G.paused) { updateSunShadow(); renderScene(dt); return; }
   if (G.mode === 'play') {
     update(dt);
     updateWeather(dt); const night = updateSky(G.gm), beam = camry.userData.beam; if (G.loc === 'ext') updateNight(G.gm);
@@ -2885,7 +2919,7 @@ function frame(now) {
     G.t += dt; updateConfetti(dt); if (G.rpgCanvas && G.rpgCanvas.isConnected) drawRPG(G.rpgCanvas, G.t);
   }
   updateSunShadow();
-  renderer.render(scene, camera);
+  renderScene(dt);
 }
 
 /* ====================== STATIC GEOMETRY MERGING ======================
@@ -2951,8 +2985,8 @@ function mergeStatic(root, skip, cell) {
 loadPalmAsset();
 camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; camry.userData.driver.visible = false; applyLook(garage);
 matt.position.set(G.foot.x, 0, G.foot.z); matt.rotation.y = G.foot.h;
-resize(); camSnap = true;
-window.MGS = { palms: () => ({ ready: palmsReady, spots: PALM_SPOTS.length, source: palmSource }), garage, gar, garageOpen, garageClose, applyLook, G, RUN, SIDE, NIGHT, WX, ph, photoEnter, photoExit, photoShoot, nearMiss, crash, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
+resize(); camSnap = true; initPost();
+window.MGS = { palms: () => ({ ready: palmsReady, spots: PALM_SPOTS.length, source: palmSource }), garage, gar, garageOpen, garageClose, applyLook, G, RUN, SIDE, NIGHT, WX, ph, photoEnter, photoExit, photoShoot, nearMiss, crash, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps, QUALITY, setQualityTier, envInfo: () => ({ key: envKey, hasMap: !!envRT }), bloom: () => bloomPass, post: () => ({ tier: QUALITY.tier, composer: !!composer, bloom: bloomPass ? { strength: bloomPass.strength, radius: bloomPass.radius, threshold: bloomPass.threshold } : null }) };   // debug hook
 requestAnimationFrame(frame);
 window.MGS_BOOTED = true;
 try { const m = sessionStorage.getItem('mgs-retry'); if (m) { sessionStorage.removeItem('mgs-retry'); startGame(m === 'free' ? 'free' : 'daily'); } } catch (_) {}
