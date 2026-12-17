@@ -758,6 +758,34 @@ function terrainH(x, z) {
 function buildExterior() {
   /* ground: subtle procedural grass mottling so the big lawns are not flat colour */
   const aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  // Tiling normal/roughness maps baked from periodic procedural height fields (tools/make_pbr_maps.py -> assets/).
+  // Each material gets its own texture wrapper so repeat can match its surface size while sharing the PNG image.
+  const PBR_PENDING = [];
+  function commitPBR() {   // only attach maps once both PNGs have decoded, so an unfinished file:// load never renders black roughness
+    for (let i = PBR_PENDING.length - 1; i >= 0; i--) {
+      const p = PBR_PENDING[i];
+      if (p.nm.image && p.rm.image) { p.mat.normalMap = p.nm; p.mat.roughnessMap = p.rm; p.mat.needsUpdate = true; PBR_PENDING.splice(i, 1); }
+    }
+  }
+  const tileLoader = file => {
+    const pending = [];
+    new THREE.TextureLoader().load('assets/' + file, tex => {
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = aniso;
+      for (const c of pending) { c.image = tex.image; c.needsUpdate = true; }
+      pending.length = 0; commitPBR();
+    });
+    return (rx, ry) => {
+      const t = new THREE.Texture(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; t.repeat.set(rx, ry);
+      pending.push(t); return t;
+    };
+  };
+  const asphaltN = tileLoader('asphalt_normal.png'), asphaltR = tileLoader('asphalt_rough.png');
+  const concreteN = tileLoader('concrete_normal.png'), concreteR = tileLoader('concrete_rough.png');
+  const concreteMat = hex => {
+    const nm = concreteN(24, 1), rm = concreteR(24, 1);
+    const mat = new THREE.MeshStandardMaterial({ color: lin(hex), roughness: .92, metalness: 0, envMapIntensity: .25, normalScale: new THREE.Vector2(.45, .45) });
+    PBR_PENDING.push({ mat, nm, rm }); commitPBR(); return mat;
+  };
   const grassBase = (() => {
     const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), rng = mkRng(0x5eed);
     x.fillStyle = '#f4f8f1'; x.fillRect(0, 0, 256, 256);
@@ -781,8 +809,15 @@ function buildExterior() {
     else { g.fillStyle = '#e8e8e2'; for (let x = 0; x < 256; x += 64) g.fillRect(x, 62, 36, 3); }
     const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; return t;
   };
-  const flat = (geo, tex, x, y, z, ry) => { const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: .95, metalness: 0, envMapIntensity: .2 }); ROADMATS.push(mat); const m = new THREE.Mesh(geo, mat); m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = ry || 0; m.position.set(x, y, z); ext.add(m); return m; };
+  const flat = (geo, tex, x, y, z, ry) => {
+    const fw = (geo.parameters && geo.parameters.width) || 16, fh = (geo.parameters && geo.parameters.height) || 16;
+    const nx = Math.max(1, fw / 7), ny = Math.max(1, fh / 7), nm = asphaltN(nx, ny), rm = asphaltR(nx, ny);
+    const mat = new THREE.MeshStandardMaterial({ map: tex, normalScale: new THREE.Vector2(.5, .5), roughness: .95, metalness: 0, envMapIntensity: .2 });
+    PBR_PENDING.push({ mat, nm, rm }); commitPBR();
+    ROADMATS.push(mat); const m = new THREE.Mesh(geo, mat); m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = ry || 0; m.position.set(x, y, z); ext.add(m); return m;
+  };
   const plainTex = roadTex(false); plainTex.repeat.set(1, 1);
+  const curbMat = concreteMat(0xb9b6ae), walkMat = concreteMat(0xcdb89c);
   ROADS.forEach(r => {
     let ax = r.a[0], az = r.a[1], bx = r.b[0], bz = r.b[1]; const aisle = r.w <= 12;
     if (aisle) { const l0 = Math.hypot(bx - ax, bz - az); bx = ax + (bx - ax) / l0 * (l0 - 8); bz = az + (bz - az) / l0 * (l0 - 8); }   // stop at the road edge
@@ -797,7 +832,7 @@ function buildExterior() {
       let spans = [[trimA, len - trimB]];
       if (r.a[0] === -60 && side === 1) spans = [[trimA, 62], [78, len - trimB]];   // gap for the Southwood lot aisle
       spans.forEach(([t0, t1]) => { const l = t1 - t0; if (l < 2) return; const off = r.w / 2 + 1.3, tm = (t0 + t1) / 2;
-        const m = box(l, .22, 2.6, 0xb9b6ae); m.position.set(ax + ux * tm + nx * off * side, .11, az + uz * tm + nz * off * side); m.rotation.y = ang; ext.add(m); });
+        const m = box(l, .22, 2.6, curbMat); m.position.set(ax + ux * tm + nx * off * side, .11, az + uz * tm + nz * off * side); m.rotation.y = ang; ext.add(m); });
     });
   });
   [[200, 0], [200, -280], [440, -280], [440, -560]].forEach(([x, z]) => flat(new THREE.PlaneGeometry(16, 16), plainTex, x, .105, z, 0));
@@ -805,7 +840,7 @@ function buildExterior() {
   const lot = box(LOT.x1 - LOT.x0, .1, LOT.z1 - LOT.z0, 0x555a64); lot.position.set((LOT.x0 + LOT.x1) / 2, .07, (LOT.z0 + LOT.z1) / 2); ext.add(lot);
   for (let x = LOT.x0 + 6; x < LOT.x1; x += 8) { const l = box(.3, .02, 7, 0xeeeeee); l.position.set(x, .14, 34); ext.add(l); }
   /* sidewalk strip & brick crosswalks downtown */
-  const sw = box(260, .16, 4, 0xcdb89c); sw.position.set(320, .08, -570.5); ext.add(sw);
+  const sw = box(260, .16, 4, walkMat); sw.position.set(320, .08, -570.5); ext.add(sw);
   [[440, -420, true], [330, -560, false]].forEach(([x, z, vert]) => {
     for (let i = -3; i <= 3; i++) { const s = vert ? box(16, .03, .8, 0xa4553a) : box(.8, .03, 16, 0xa4553a); s.position.set(vert ? x : x + i * 1.6, .14, vert ? z + i * 1.6 : z); ext.add(s); }
   });
