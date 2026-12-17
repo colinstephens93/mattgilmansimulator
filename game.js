@@ -265,6 +265,62 @@ const skyDome = new THREE.Mesh(new THREE.SphereGeometry(820, 24, 14), new THREE.
     '#include <tonemapping_fragment>\n#include <encodings_fragment>\n}'
 }));
 skyDome.renderOrder = -10; skyDome.frustumCulled = false; scene.add(skyDome);
+
+/* ---- environment map: bake the game's own sky palette into a small PMREM for PBR reflections ---- */
+const envCanvas = document.createElement('canvas'); envCanvas.width = 512; envCanvas.height = 256;
+const envCtx = envCanvas.getContext('2d');
+const envTex = new THREE.CanvasTexture(envCanvas);
+envTex.mapping = THREE.EquirectangularReflectionMapping;
+envTex.encoding = THREE.LinearEncoding;          // canvas holds linear radiance, like the sky shader uniforms
+const envPMREM = new THREE.PMREMGenerator(renderer);
+envPMREM.compileEquirectangularShader();
+let envRT = null, envKey = '';
+function buildEnvEquirect(gm) {
+  const W = envCanvas.width, H = envCanvas.height, img = envCtx.createImageData(W, H), d = img.data;
+  const top = zenCol, hor = skyCol, sunCol = sun.color, sd = _sunDir;
+  const glow = (gm > 1075 ? clamp(1 - (gm - 1075) / 20, 0, 1) : 1) * (1 - WX.rain * .92);
+  const nightK = Math.max(clamp((gm - 1025) / 45, 0, 1), clamp((478 - gm) / 26, 0, 1) * .8);
+  const city = nightK * (1 - WX.rain * .15);
+  const TAU2 = Math.PI * 2;
+  for (let y = 0; y < H; y++) {
+    const lat = (0.5 - (y + .5) / H) * Math.PI, sy = Math.sin(lat), cy = Math.cos(lat);
+    for (let x = 0; x < W; x++) {
+      const lon = ((x + .5) / W) * TAU2 - Math.PI;
+      const dx = cy * Math.cos(lon), dy = sy, dz = cy * Math.sin(lon);
+      const t = Math.pow(Math.max(dy, 0), .55);
+      let r = hor.r + (top.r - hor.r) * t, g = hor.g + (top.g - hor.g) * t, b = hor.b + (top.b - hor.b) * t;
+      const below = clamp(-dy * 5, 0, 1);
+      if (below > 0) { r += (hor.r * .82 - r) * below; g += (hor.g * .82 - g) * below; b += (hor.b * .82 - b) * below; }
+      const s = Math.max(dx * sd.x + dy * sd.y + dz * sd.z, 0);
+      if (glow > 0 && s > 0) {
+        const gl = (Math.pow(s, 6) * .35 + Math.pow(s, 90) * .9 + (s > .9993 ? 1.6 : 0)) * glow;
+        r += sunCol.r * gl; g += sunCol.g * gl; b += sunCol.b * gl;
+      }
+      if (city > 0) {
+        const band = Math.exp(-(dy * dy) / (.07 * .07)) * city;
+        const warm = .55 + .45 * Math.sin(lon * 2 + .4);
+        const pink = Math.pow(Math.max(0, Math.sin(lon * 3 + 1.1)), 3);
+        const cyan = Math.pow(Math.max(0, Math.sin(lon * 5 - .8)), 4);
+        r += band * (.11 * warm + .22 * pink + .03 * cyan);
+        g += band * (.07 * warm + .025 * pink + .14 * cyan);
+        b += band * (.035 * warm + .11 * pink + .18 * cyan);
+      }
+      const o = (y * W + x) * 4;
+      d[o] = Math.round(clamp(r, 0, 1) * 255); d[o + 1] = Math.round(clamp(g, 0, 1) * 255); d[o + 2] = Math.round(clamp(b, 0, 1) * 255); d[o + 3] = 255;
+    }
+  }
+  envCtx.putImageData(img, 0, 0); envTex.needsUpdate = true;
+}
+function updateEnv(gm) {
+  const key = Math.floor(gm / 20) + '|' + Math.round(WX.rain * 6);
+  if (key === envKey) return;
+  envKey = key;
+  buildEnvEquirect(gm);
+  const old = envRT;
+  envRT = envPMREM.fromEquirectangular(envTex);
+  scene.environment = envRT.texture;
+  if (old) old.dispose();
+}
 function updateSky(gm) {
   const s = skyAt(gm);
   hemi.intensity = lerp(s.a[2], s.b[2], s.t); sun.intensity = lerp(s.a[3], s.b[3], s.t); weatherSky();
@@ -284,6 +340,7 @@ function updateSky(gm) {
     acesDisplay(_skyDisp, skyCol);
     scene.background.copy(_skyDisp); scene.fog.color.copy(_skyDisp); scene.fog.near = lerp(140, 45, WX.rain); scene.fog.far = lerp(520, 250, WX.rain);
   } else if (winMat) winMat.color.copy(skyCol).lerp(_ca.setHex(0xffffff), .25);
+  updateEnv(gm);
   return s.night;
 }
 // Keep the tight sun shadow frustum centred on whatever the player is controlling.
@@ -314,6 +371,20 @@ function M(color, o) {
     return matCache[k] = new THREE.MeshPhongMaterial(opts);
   }
   return matCache[k] = new THREE.MeshLambertMaterial(opts);
+}
+// Standard PBR materials for the hero reflective surfaces (paint, glass, chrome, rims, wet roads).
+// scene.environment supplies the sky PMREM, so materials pick up time-of-day reflections automatically.
+const stdCache = {};
+function stdMat(color, o) {
+  o = o || {};
+  const k = color + (Object.keys(o).length ? JSON.stringify(o) : '');
+  if (stdCache[k]) return stdCache[k];
+  const opts = Object.assign({}, o);
+  opts.color = color && color.isColor ? color.clone() : lin(color);
+  if (opts.roughness === undefined) opts.roughness = .38;
+  if (opts.metalness === undefined) opts.metalness = .16;
+  if (opts.envMapIntensity === undefined) opts.envMapIntensity = 1.0;
+  return stdCache[k] = new THREE.MeshStandardMaterial(opts);
 }
 const bmCache = {};   // shared unlit materials (never mutated after creation) so identical parts can be merged
 const BM = (color, o) => { const k = color + (o ? JSON.stringify(o) : ''); return bmCache[k] || (bmCache[k] = new THREE.MeshBasicMaterial(Object.assign({ color: lin(color) }, o || {}))); };
@@ -412,10 +483,10 @@ function buildPerson(shirt, pants, brief) {
 
 function buildCamry() {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-  const paint = new THREE.MeshPhongMaterial({ color: lin(0x0f1116), specular: lin(0x777777), shininess: 85 });   // its own material so the garage can repaint it
+  const paint = new THREE.MeshStandardMaterial({ color: lin(0x0f1116), roughness: .34, metalness: .18, envMapIntensity: 1.2 });   // its own material so the garage can repaint it
   body.add(at(box(3.3, 1.0, 7.0, paint), 0, 1.0, 0));
   body.add(at(box(2.9, .95, 3.4, paint), 0, 1.95, -.5));
-  const glass = new THREE.MeshPhongMaterial({ color: lin(0x24344a), transparent: true, opacity: .55, specular: lin(0xaaccff), shininess: 120 });
+  const glass = new THREE.MeshStandardMaterial({ color: lin(0x24344a), transparent: true, opacity: .55, roughness: .08, metalness: .85, envMapIntensity: 1.4 });
   body.add(at(box(2.96, .66, 3.0, glass), 0, 2.0, -.5));
   const ws = box(2.6, .66, .1, glass); ws.position.set(0, 2.0, 1.2); ws.rotation.x = -.5; body.add(ws);
   body.add(at(box(2.6, .66, .1, glass), 0, 2.0, -2.2));
@@ -423,11 +494,11 @@ function buildCamry() {
   hood.add(at(box(3.2, .14, 2.3, paint), 0, .02, 1.15));
   body.add(at(box(3.2, .14, 1.4, paint), 0, 1.52, -2.8));
   const bumper = new THREE.Group(); bumper.position.set(0, .85, 3.5); body.add(bumper);
-  bumper.add(box(3.4, .5, .4, 0x222428)); bumper.add(at(box(1.5, .32, .06, 0xb8bcc4), 0, .08, .22));
+  bumper.add(box(3.4, .5, .4, 0x222428)); bumper.add(at(box(1.5, .32, .06, stdMat(0xb8bcc4, { roughness: .18, metalness: .92, envMapIntensity: 1.35 })), 0, .08, .22));
   const headM = new THREE.MeshBasicMaterial({ color: lin(0xfff3b0) }), tailM = new THREE.MeshBasicMaterial({ color: lin(0x661111) });
   body.add(at(box(.9, .3, .15, headM), 1.15, 1.22, 3.5)); body.add(at(box(.9, .3, .15, headM), -1.15, 1.22, 3.5));
   body.add(at(box(.9, .3, .15, tailM), 1.15, 1.25, -3.5)); body.add(at(box(.9, .3, .15, tailM), -1.15, 1.25, -3.5));
-  const wheels = [], rimM = new THREE.MeshPhongMaterial({ color: lin(0xc0c4cc), specular: lin(0xffffff), shininess: 110 });
+  const wheels = [], rimM = new THREE.MeshStandardMaterial({ color: lin(0xc0c4cc), roughness: .24, metalness: .9, envMapIntensity: 1.3 });
   [[1.7, 2.2], [-1.7, 2.2], [1.7, -2.2], [-1.7, -2.2]].forEach(([x, z]) => {
     const w = new THREE.Group(); w.position.set(x, .66, z);
     const t = cyl(.66, .66, .5, 12, 0x141414); t.rotation.z = Math.PI / 2; w.add(t);
@@ -458,26 +529,28 @@ function buildCamry() {
 }
 
 function buildSedan(color) {
-  const g = new THREE.Group(), body = M(color);
+  const g = new THREE.Group(), body = stdMat(color, { roughness: .4, metalness: .2, envMapIntensity: 1.05 }), glass = stdMat(0x2a3a52, { roughness: .08, metalness: .85, envMapIntensity: 1.35 });
   g.add(at(box(3.2, 1.0, 6.4, body), 0, 1.0, 0));
   g.add(at(box(2.8, .9, 3.2, body), 0, 1.9, -.3));
-  g.add(at(box(2.86, .6, 2.9, M(0x2a3a52)), 0, 1.95, -.3));
+  g.add(at(box(2.86, .6, 2.9, glass), 0, 1.95, -.3));
   [[1.5, 2.1], [-1.5, 2.1], [1.5, -2.1], [-1.5, -2.1]].forEach(([x, z]) => g.add(at(box(.5, 1.1, 1.1, 0x151515), x, .55, z)));
   g.add(at(box(2.4, .3, .1, BM(0xfff1b0)), 0, 1.2, 3.2)); g.add(at(box(2.4, .3, .1, BM(0xaa1111)), 0, 1.25, -3.2));
   return g;
 }
 function buildCart() {
-  const g = new THREE.Group();
-  g.add(at(box(2.2, .8, 3.6, 0xf2f2f2), 0, .9, 0)); g.add(at(box(2.0, .15, 2.6, 0x3b8f4a), 0, 3.2, -.2));
-  [[.9, -.8], [-.9, -.8], [.9, 1.0], [-.9, 1.0]].forEach(([x, z]) => g.add(at(box(.12, 1.6, .12, 0x333333), x, 2.4, z)));
-  g.add(at(box(1.8, .5, .8, 0x3b8f4a), 0, 1.5, -.9));
+  const g = new THREE.Group(), white = stdMat(0xf2f2f2, { roughness: .36, metalness: .1, envMapIntensity: 1.0 }),
+    green = stdMat(0x3b8f4a, { roughness: .38, metalness: .1, envMapIntensity: 1.0 }),
+    post = stdMat(0x333333, { roughness: .42, metalness: .35, envMapIntensity: .9 });
+  g.add(at(box(2.2, .8, 3.6, white), 0, .9, 0)); g.add(at(box(2.0, .15, 2.6, green), 0, 3.2, -.2));
+  [[.9, -.8], [-.9, -.8], [.9, 1.0], [-.9, 1.0]].forEach(([x, z]) => g.add(at(box(.12, 1.6, .12, post), x, 2.4, z)));
+  g.add(at(box(1.8, .5, .8, green), 0, 1.5, -.9));
   [[1.1, 1.2], [-1.1, 1.2], [1.1, -1.2], [-1.1, -1.2]].forEach(([x, z]) => g.add(at(box(.3, .8, .8, 0x111111), x, .4, z)));
   return g;
 }
 function buildVan() {
   const g = new THREE.Group();
-  g.add(at(box(3.4, 3.4, 7, 0x7b4a22), 0, 2.4, 0)); g.add(at(box(3.45, .5, 7.05, 0xf1c40f), 0, 1.0, 0));
-  g.add(at(box(3.0, 1.2, .1, M(0x2a3a52)), 0, 3.4, 3.5));
+  g.add(at(box(3.4, 3.4, 7, stdMat(0x7b4a22, { roughness: .42, metalness: .18, envMapIntensity: 1.0 })), 0, 2.4, 0)); g.add(at(box(3.45, .5, 7.05, 0xf1c40f), 0, 1.0, 0));
+  g.add(at(box(3.0, 1.2, .1, stdMat(0x2a3a52, { roughness: .08, metalness: .85, envMapIntensity: 1.35 })), 0, 3.4, 3.5));
   [[1.7, 2.3], [-1.7, 2.3], [1.7, -2.3], [-1.7, -2.3]].forEach(([x, z]) => g.add(at(box(.4, 1.3, 1.3, 0x111111), x, .65, z)));
   return g;
 }
