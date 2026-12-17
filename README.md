@@ -41,6 +41,7 @@ If the game can't start (files didn't load, no WebGL, or an error during setup),
 | Leave the laptop or breakroom | STEP AWAY / BACK | Esc |
 | Phone call | Buttons on the call card | Y answer or accept, N decline |
 | Change radio station (in the car) | Radio button (right side) | R |
+| Photo mode | Camera button (top-right) | C |
 | Fast-forward | FAST-FORWARD button | F |
 | Pause / mute | Pause and speaker buttons (top-right) | P or Esc / M |
 
@@ -69,7 +70,7 @@ Your all-time best, today's Daily Shift best and your commute record are saved o
 
 **Share result card** builds an image of the run (rank stamp, score, Matt's photo, the RPG for an S-rank, and a few stats). On iPhone it opens the share sheet with the image attached; on a laptop it shows the card with **Save image** and **Copy score text** buttons.
 
-There are 18 **achievements** (Early Bird, Speed Commuter, Cone Zone, Threading the Needle, Team Player, Perfect Connections, Date Night and more). Open the list from the title screen. Unlocking one mid-run shows a banner.
+There are 20 **achievements** (Early Bird, Speed Commuter, Cone Zone, Threading the Needle, Team Player, Storm Chaser, Shutterbug, Perfect Connections, Date Night and more). Open the list from the title screen. Unlocking one mid-run shows a banner.
 
 ### Commute record and ghost car
 
@@ -77,7 +78,7 @@ The time from clocking in to parking in the yellow zone is your commute. A timer
 
 ### Settings
 
-Open **Settings** from the title screen or the pause menu: volume, steering sensitivity (gentle, normal, sharp), joystick side (swap the stick and buttons for left-thumb play), button size (large buttons for bigger thumbs), ghost car on or off, and screen shake on or off. Settings are saved on the device.
+Open **Settings** from the title screen or the pause menu: weather (follow the forecast, always clear, or always rain), volume, steering sensitivity (gentle, normal, sharp), joystick side (swap the stick and buttons for left-thumb play), button size (large buttons for bigger thumbs), ghost car on or off, and screen shake on or off. Settings are saved on the device.
 
 There are no fail states: nothing in the game busts Matt or ends the run early. Missing a window only costs bonus points, and the game ends when all five objectives are done.
 
@@ -102,6 +103,26 @@ Two cyan rings on the way to work offer optional side jobs, marked C and P on th
 - **Carpool:** stop at the bus stop on the cross street past Cascades Park to pick up a coworker. Who it is changes each shift and is the same for everyone on a Daily Shift. Drop them at the EY zone for 300 points, minus 50 per crash (never under 100), plus 100 for a smooth ride. Riders react out loud to crashes and near misses.
 
 A status line under the commute timer shows the job in progress. Finishing both in one shift unlocks **Team Player**.
+
+## Weather
+
+Every shift gets a Florida forecast. On a Daily Shift it's the same for everyone that day, and it shows as a toast a few seconds into the run.
+
+- **Morning showers** (about 40% of shifts) on the commute, clearing up around 8:20.
+- **Afternoon thunderstorms** (about half of shifts) start at 2:30, 3:00, 3:30 or 4:00 PM and are still going for date night.
+
+Rain greys the sky and pulls the fog in. It turns on the street lamps, windows and Camry headlights, and shows as rain streaks around Matt. Wet roads look darker, throw spray behind the Camry, give about 40% less sideways grip and longer braking, and stay wet for a while after the rain stops. In storms, lightning flashes and thunder rolls (no flashes with Reduce Motion). Indoors at EY you hear the rain muffled through the windows. The HUD shows conditions and temperature under the heat stars. Parking at EY in the rain unlocks **Storm Chaser**. Settings can force always clear or always rain.
+
+## Photo mode
+
+Press **C** or tap the camera button to freeze the shift and get a free camera around Matt (or the Camry):
+
+- **Camera:** drag to orbit, and pinch or scroll to zoom. On a keyboard, WASD orbits and Q/E zoom.
+- **Filters:** None, Vivid, Golden Hour, Neon Nights and Noir. Tap one, or press 1-5.
+- **Caption:** an optional caption frame adds the game title, the location, the time and the weather.
+- **Nameplate:** you can hide Matt's nameplate.
+- **Taking the picture:** the shutter (or Space) saves a full-resolution JPEG with the filter baked in. On iPhone you can share it straight from the preview; on a computer use Save image.
+- **Leaving:** C, Esc or EXIT returns to the game. The clock doesn't move while you're in photo mode.
 
 ## Ashlyn's call and date night
 

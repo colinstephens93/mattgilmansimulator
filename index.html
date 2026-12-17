@@ -17,7 +17,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="grade"></div><div id="speedfx"></div><div id="heatfx"></div>
+<div id="grade"></div><div id="flash"></div><div id="speedfx"></div><div id="heatfx"></div>
 <div id="cinebars"><i></i><i></i><div id="cine-cap"></div></div>
 
 <!-- ============ HUD ============ -->
@@ -47,6 +47,7 @@
       <div id="clock">07:30 AM EST</div>
       <div id="score">$0</div>
       <div id="stars" aria-label="Heat level"><i></i><i></i><i></i><i></i><i></i></div>
+      <div id="wx"></div>
     </div>
     <div id="trrow">
     <div id="portrait">
@@ -59,6 +60,7 @@
       <div class="meter"><label><span class="bowl"></span>HUNGER <b id="hunger-val">100%</b></label><div class="bar hunger"><i id="hunger-fill"></i></div></div>
       <div id="sys">
         <button id="btn-mute" class="sysbtn" aria-label="Mute sound"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/><path class="off" d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+        <button id="photo-btn" class="sysbtn" aria-label="Photo mode"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
         <button id="btn-pause" class="sysbtn" aria-label="Pause"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg></button>
       </div>
     </div>
@@ -144,6 +146,22 @@
   </div>
 </div>
 
+<!-- ============ PHOTO MODE ============ -->
+<div id="photo" class="hidden">
+  <div id="ph-touch"></div>
+  <div id="ph-top"><b>PHOTO MODE</b><span class="ph-help">Drag to orbit &middot; pinch or scroll to zoom<span class="kbd-only"> &middot; WASD orbit &middot; Q/E zoom &middot; 1-5 filter &middot; SPACE shoot &middot; C exit</span></span><button id="ph-exit" class="xbtn">EXIT</button></div>
+  <div id="ph-bottom">
+    <div id="ph-filters"></div>
+    <div id="ph-row"><button id="ph-frame" class="linkbtn">CAPTION: ON</button><button id="ph-shot" aria-label="Take photo"></button><button id="ph-tag" class="linkbtn">NAMEPLATE: ON</button></div>
+  </div>
+</div>
+<div id="ph-flash"></div>
+<div id="photo-view" class="panel-wrap hidden"><div class="panel">
+  <h2>NICE SHOT</h2>
+  <img id="pv-img" alt="Your photo">
+  <div class="end-btns"><button id="pv-share" class="gbtn blue wide">SHARE</button><a id="pv-save" class="gbtn green wide" download="matt-gilman-photo.jpg">SAVE IMAGE</a></div>
+  <button id="pv-close" class="linkbtn">BACK TO PHOTO MODE</button>
+</div></div>
 <div id="fade"></div>
 <canvas id="confetti" class="hidden"></canvas>
 
@@ -189,6 +207,7 @@
   <div class="row"><label>Button size</label><div class="seg" data-k="bigbtn"></div></div>
   <div class="row"><label>Ghost car (your best commute)</label><div class="seg" data-k="ghost"></div></div>
   <div class="row"><label>Screen shake</label><div class="seg" data-k="shake"></div></div>
+  <div class="row"><label>Weather</label><div class="seg" data-k="weather"></div></div>
   <button class="gbtn green wide close">DONE</button>
 </div></div>
 <div id="ach-panel" class="panel-wrap hidden"><div class="panel">

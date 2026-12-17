@@ -30,7 +30,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
 };
-const SET = Object.assign({ vol: 75, steer: 1, lefty: false, bigbtn: false, ghost: true, shake: true }, store.get('mgs-settings', {}));
+const SET = Object.assign({ vol: 75, steer: 1, lefty: false, bigbtn: false, ghost: true, shake: true, weather: 'auto' }, store.get('mgs-settings', {}));
 const saveSettings = () => store.set('mgs-settings', SET);
 
 /* ----- seeded randomness: a Daily Shift uses the date as its seed so everyone gets the same day ----- */
@@ -80,6 +80,10 @@ const Snd = {
       const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1700; bp.Q.value = 5;
       this.scG = c.createGain(); this.scG.gain.value = 0;
       ns.connect(bp); bp.connect(this.scG); this.scG.connect(this.master); ns.start();
+      // rain hiss (looping filtered noise, silent until it rains)
+      const rs = c.createBufferSource(); rs.buffer = nb; rs.loop = true; rs.playbackRate.value = .7;
+      const rh = c.createBiquadFilter(); rh.type = 'highpass'; rh.frequency.value = 900; this.rainLP = c.createBiquadFilter(); this.rainLP.type = 'lowpass'; this.rainLP.frequency.value = 7000;
+      this.rainG = c.createGain(); this.rainG.gain.value = 0; rs.connect(rh); rh.connect(this.rainLP); this.rainLP.connect(this.rainG); this.rainG.connect(this.master); rs.start();
     } catch (e) { this.ctx = null; }
   },
   tone(f, d = .15, type = 'square', v = .15, slide = 0, delay = 0) {
@@ -128,6 +132,14 @@ const Snd = {
     [[220, 277, 330], [247, 311, 370]].forEach((c, i) => c.forEach(f => { this.tone(f, .5, 'sawtooth', .045, 0, i * .16); this.tone(f * 2, .35, 'triangle', .04, 0, i * .16); }));
   },
   swish() { this.noise(.32, .2, 900, 0, 'bandpass'); this.tone(500, .28, 'sine', .07, 700); },
+  rain(v, indoors) { if (!this.ctx || !this.rainG) return; const t = this.ctx.currentTime; this.rainG.gain.setTargetAtTime(v * (indoors ? .05 : .13), t, .4); this.rainLP.frequency.setTargetAtTime(indoors ? 1400 : 7000, t, .3); },
+  thunder(delay = 0, v = .5) {
+    const c = this.ctx; if (!c) return; const t = c.currentTime + delay, s = c.createBufferSource(); s.buffer = this.nbuf; s.loop = true; s.playbackRate.value = .5;
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 170; const g = c.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .06); g.gain.linearRampToValueAtTime(v * .45, t + .5); g.gain.linearRampToValueAtTime(v * .7, t + .8); g.gain.exponentialRampToValueAtTime(.001, t + 3.2);
+    s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + 3.3);
+  },
+  shutter() { this.noise(.05, .3, 4000, 0, 'highpass'); this.noise(.07, .25, 2500, .09, 'highpass'); this.tone(1800, .03, 'square', .05, 0, .09); },
   whoop() { this.tone(700, .22, 'square', .05, 500); this.tone(1200, .22, 'square', .05, -500, .22); },
   sad() { [392, 349, 311, 262].forEach((f, i) => this.tone(f, .3, 'triangle', .15, 0, i * .25)); },
   level() { return this.muted ? 0 : .65 * SET.vol / 100; },
@@ -220,20 +232,20 @@ const skyDome = new THREE.Mesh(new THREE.SphereGeometry(820, 24, 14), new THREE.
 skyDome.renderOrder = -10; skyDome.frustumCulled = false; scene.add(skyDome);
 function updateSky(gm) {
   const s = skyAt(gm);
+  hemi.intensity = lerp(s.a[2], s.b[2], s.t); sun.intensity = lerp(s.a[3], s.b[3], s.t); weatherSky();
   skyDome.visible = G.loc === 'ext';
   if (skyDome.visible) {
     const u = skyDome.material.uniforms; u.top.value.copy(zenCol); u.hor.value.copy(skyCol);
     const day = clamp((gm - 450) / (1080 - 450), 0, 1), ang = lerp(.06, Math.PI - .06, day), el = Math.sin(ang) * .9 + .02;
     u.sunD.value.set(Math.cos(ang) * .8, el, -.6).normalize(); u.sunC.value.copy(sun.color);
-    u.glow.value = gm > 1075 ? clamp(1 - (gm - 1075) / 20, 0, 1) : 1;
+    u.glow.value = (gm > 1075 ? clamp(1 - (gm - 1075) / 20, 0, 1) : 1) * (1 - WX.rain * .92);
     skyDome.position.copy(camera.position);
   }
-  hemi.intensity = lerp(s.a[2], s.b[2], s.t); sun.intensity = lerp(s.a[3], s.b[3], s.t);
   sun.color.copy(_ca.setHex(s.a[4])).lerp(_cb.setHex(s.b[4]), s.t);
   if (G.loc === 'ext') {
     if (!scene.fog) scene.fog = new THREE.Fog(SKY, 140, 520);
     if (!(scene.background && scene.background.isColor)) scene.background = new THREE.Color();
-    scene.background.copy(skyCol); scene.fog.color.copy(skyCol);
+    scene.background.copy(skyCol); scene.fog.color.copy(skyCol); scene.fog.near = lerp(140, 45, WX.rain); scene.fog.far = lerp(520, 250, WX.rain);
   } else if (winMat) winMat.color.copy(skyCol).lerp(_ca.setHex(0xffffff), .25);
   return s.night;
 }
@@ -528,7 +540,7 @@ function neonSign(text, sub, col, w, h) {   // dark panel with tube lettering; u
 const nightGlow = gm => Math.max(clamp((gm - 1025) / 45, 0, 1), clamp((478 - gm) / 26, 0, 1) * .8);
 const _wc = new THREE.Color(0xffc068);
 function updateNight(gm) {
-  const k = Math.round(nightGlow(gm) * 50) / 50; if (k === NIGHT.glow) return; NIGHT.glow = k;
+  const k = Math.round(Math.max(nightGlow(gm), WX.rain * .6) * 50) / 50; if (k === NIGHT.glow) return; NIGHT.glow = k;
   for (const key in facadeMats) facadeMats[key].emissive.copy(_wc).multiplyScalar(k * .9);
   NIGHT.head.color.setHex(0x9a9890).lerp(_ca.setHex(0xfff1c4), k);
   NIGHT.pool.opacity = k * .55; NIGHT.pool.visible = k > .02;
@@ -557,7 +569,7 @@ function buildExterior() {
     else { g.fillStyle = '#e8e8e2'; for (let x = 0; x < 256; x += 64) g.fillRect(x, 62, 36, 3); }
     const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; return t;
   };
-  const flat = (geo, tex, x, y, z, ry) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex })); m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = ry || 0; m.position.set(x, y, z); ext.add(m); return m; };
+  const flat = (geo, tex, x, y, z, ry) => { const mat = new THREE.MeshBasicMaterial({ map: tex }); ROADMATS.push(mat); const m = new THREE.Mesh(geo, mat); m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = ry || 0; m.position.set(x, y, z); ext.add(m); return m; };
   const plainTex = roadTex(false); plainTex.repeat.set(1, 1);
   ROADS.forEach(r => {
     let ax = r.a[0], az = r.a[1], bx = r.b[0], bz = r.b[1]; const aisle = r.w <= 12;
@@ -1161,8 +1173,8 @@ function collide(px, pz, r, C) {
 /* ============================ SMOKE / FX ============================ */
 const puffs = [];
 for (let i = 0; i < 36; i++) { const m = new THREE.Mesh(new THREE.IcosahedronGeometry(.8, 0), new THREE.MeshBasicMaterial({ color: 0xe8e8e8, transparent: true, opacity: 0 })); m.visible = false; ext.add(m); puffs.push({ m, life: 0 }); }
-function puff(x, z) { const p = puffs.find(q => q.life <= 0); if (!p) return; p.life = p.max = .8; p.m.position.set(x, .8, z); p.m.visible = true; p.m.scale.setScalar(.6); }
-function updatePuffs(dt) { for (const p of puffs) if (p.life > 0) { p.life -= dt; const k = 1 - p.life / p.max; p.m.scale.setScalar(.6 + k * 2.4); p.m.position.y += dt * 1.5; p.m.material.opacity = (1 - k) * .55; if (p.life <= 0) p.m.visible = false; } }
+function puff(x, z, soft) { const p = puffs.find(q => q.life <= 0); if (!p) return; p.life = p.max = soft ? .45 : .8; p.soft = !!soft; p.m.position.set(x, soft ? .4 : .8, z); p.m.visible = true; p.m.scale.setScalar(soft ? .35 : .6); }
+function updatePuffs(dt) { for (const p of puffs) if (p.life > 0) { p.life -= dt; const k = 1 - p.life / p.max; p.m.scale.setScalar(p.soft ? .35 + k * 1.1 : .6 + k * 2.4); p.m.position.y += dt * (p.soft ? .6 : 1.5); p.m.material.opacity = (1 - k) * (p.soft ? .22 : .55); if (p.life <= 0) p.m.visible = false; } }
 
 /* ============================ CAR ============================ */
 function crash(imp) {
@@ -1193,12 +1205,12 @@ function updateCar(dt) {
   if (gas) { const tgt = maxF * (.35 + .65 * thr);
     if (vF < tgt) vF += 82 * (.4 + .6 * thr) * (1 - clamp(vF / maxF, 0, 1) * .55) * dt; else vF -= Math.min(vF - tgt, 13 * dt); }
   else if (!brake && sy < .6) { vF -= Math.sign(vF) * Math.min(Math.abs(vF), 13 * dt); }
-  if (brake) { if (vF > 1) vF -= 58 * dt; else vF = Math.max(vF - 32 * dt, -13); }
+  if (brake) { if (vF > 1) vF -= 58 * (1 - .28 * WX.wet) * dt; else vF = Math.max(vF - 32 * dt, -13); }
   else if (!gas && sy > .6 && vF < 2) vF = Math.max(vF - 32 * dt, -13);
   if (vF > maxF) vF -= (vF - maxF) * Math.min(1, 3 * dt);
   if (!onRoad) vF *= 1 - .35 * dt;
   vF *= 1 - .12 * dt;
-  vR *= Math.exp(-(drifting ? 1.5 : 8.5) * dt);
+  vR *= Math.exp(-(drifting ? 1.5 : 8.5 * (1 - .42 * WX.wet)) * dt);   // wet roads: the back end slides more
   c.vx = fx * vF + rx * vR; c.vz = fz * vF + rz * vR;
   c.x += c.vx * dt; c.z += c.vz * dt;
   c.braking = brake && vF > 1;
@@ -1747,6 +1759,82 @@ function updateSide() {
   setCls($('side'), 'hidden', !a.length); if (a.length) setText('side', 'SIDE JOB  ·  ' + a.join('  ·  '));
 }
 
+
+/* ============================ WEATHER ============================
+   Each shift gets a seeded Florida forecast: maybe morning showers on the commute, maybe an afternoon thunderstorm
+   that is still going for date night. Rain darkens the sky, pulls the fog in, wets the roads (less grip, darker asphalt,
+   spray), switches on lamps and headlights, and storms bring lightning and thunder. */
+const WX = { am: 0, pm: 0, pmAt: 999, rain: 0, wet: 0, storm: 0, flash: 0, bolt: 8, said: {} };
+const ROADMATS = [];   // asphalt materials, darkened when the roads are wet
+function setupWeather(rng) {
+  const a = rng(), b = rng(), c = rng(), d = rng();
+  WX.am = a < .4 ? .55 + d * .45 : 0; WX.pm = b < .5 ? 1 : 0; WX.pmAt = 870 + Math.floor(c * 4) * 30;   // 2:30, 3:00, 3:30 or 4:00 PM
+  if (SET.weather === 'clear') WX.am = WX.pm = 0;
+  if (SET.weather === 'rain') { WX.am = 1; WX.pm = 1; WX.pmAt = 840; }
+  WX.rain = WX.wet = 0; WX.said = {};
+}
+function rainAt(gm) {
+  if (G.mode !== 'play') return 0;
+  let r = 0;
+  if (WX.am) r = Math.max(r, WX.am * clamp((508 - gm) / 18, 0, 1));                    // morning showers clear up around 8:20
+  if (WX.pm) r = Math.max(r, clamp((gm - WX.pmAt) / 20, 0, 1) * (gm > 1095 ? .75 : 1));
+  if (SET.weather === 'rain') r = Math.max(r, .8);
+  return r;
+}
+function forecastText() {
+  if (SET.weather === 'rain') return 'FORECAST: RAIN ALL DAY. DRIVE CAREFULLY.';
+  const pm = WX.pm ? 'THUNDERSTORMS FROM ' + fmtShort(WX.pmAt) : '';
+  if (WX.am && WX.pm) return 'FORECAST: MORNING SHOWERS, ' + pm + '.';
+  if (WX.am) return 'FORECAST: MORNING SHOWERS, CLEARING BY 8:30.';
+  if (WX.pm) return 'FORECAST: SUNNY, THEN ' + pm + '.';
+  return 'FORECAST: SUNNY AND HUMID ALL DAY.';
+}
+const RAIN_N = 900, rainPos = new Float32Array(RAIN_N * 6), drops = [];
+const rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rainMesh = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xd6e4ff, transparent: true, opacity: .55, depthWrite: false }));
+rainMesh.frustumCulled = false; rainMesh.visible = false; scene.add(rainMesh);
+for (let i = 0; i < RAIN_N; i++) drops.push({ x: rr(-45, 45), y: rr(0, 34), z: rr(-45, 45), v: rr(48, 62) });
+const _wxGrey = new THREE.Color(0x7d8797), _wxZen = new THREE.Color(0x4f5868), _wxRoad = new THREE.Color(0x7a828f);
+function updateWeather(dt) {
+  const tgt = rainAt(G.gm); WX.rain += (tgt - WX.rain) * damp(.6, dt);
+  WX.wet += ((WX.rain > .12 ? 1 : 0) - WX.wet) * damp(WX.rain > .12 ? .5 : .03, dt);   // roads soak quickly and dry slowly
+  WX.storm = WX.pm && G.gm > WX.pmAt + 10 && WX.rain > .6 ? 1 : 0;
+  const out = G.loc === 'ext', r = WX.rain;
+  // particles around the player
+  rainMesh.visible = out && r > .02;
+  if (rainMesh.visible) {
+    const n = Math.floor(RAIN_N * Math.min(1, r * 1.1)), cx = camLook.x, cz = camLook.z, wind = 6 + 8 * WX.storm, len = 1.7;
+    for (let i = 0; i < n; i++) { const d = drops[i]; d.y -= d.v * dt; d.x += wind * dt;
+      if (d.y < 0) { d.y += 34; d.x = rr(-45, 45); d.z = rr(-45, 45); } if (d.x > 45) d.x -= 90;
+      const o = i * 6, x = cx + d.x, z = cz + d.z; rainPos[o] = x; rainPos[o + 1] = d.y; rainPos[o + 2] = z; rainPos[o + 3] = x - wind * .03; rainPos[o + 4] = d.y + len; rainPos[o + 5] = z; }
+    rainGeo.setDrawRange(0, n * 2); rainGeo.attributes.position.needsUpdate = true; rainMesh.material.opacity = .25 + .35 * r;
+  }
+  // wet asphalt and road spray
+  const wk = Math.round(WX.wet * 20) / 20; if (wk !== WX.wk) { WX.wk = wk; ROADMATS.forEach(m => m.color.setHex(0xffffff).lerp(_wxRoad, wk)); }
+  if (out && G.inCar && WX.wet > .4) { const c = G.car, sp = Math.hypot(c.vx, c.vz); WX.sprayT = (WX.sprayT || 0) - dt;
+    if (sp > 14 && WX.sprayT <= 0) { WX.sprayT = .09; puff(c.x - Math.sin(c.h) * 2.6 + rr(-.9, .9), c.z - Math.cos(c.h) * 2.6 + rr(-.9, .9), true); } }
+  // lightning and thunder
+  if (WX.storm && !reduceMotion()) { WX.bolt -= dt; if (WX.bolt <= 0) { WX.bolt = rr(7, 16); WX.flash = 1; Snd.thunder(rr(.3, 1.6), out ? .55 : .3); } }
+  else if (WX.storm) { WX.bolt -= dt; if (WX.bolt <= 0) { WX.bolt = rr(9, 18); Snd.thunder(0, out ? .45 : .25); } }
+  if (WX.flash > 0) { WX.flash = Math.max(0, WX.flash - dt * 4.5); }
+  const fl = WX.flash > 0 ? (WX.flash > .55 || (WX.flash > .2 && WX.flash < .35) ? WX.flash : 0) : 0;
+  const fo = out ? (fl * .35).toFixed(2) : (fl * .15).toFixed(2); if (hc.flash !== fo) { hc.flash = fo; $('flash').style.opacity = fo; }
+  Snd.rain(r, !out);
+  // announcements
+  if (WX.am && !WX.said.am && G.gm < 500) { WX.said.am = true; }
+  if (WX.pm && !WX.said.pm && G.gm >= WX.pmAt) { WX.said.pm = true; toast(out ? 'THUNDERSTORM ROLLING IN. ROADS ARE GETTING SLICK!' : 'THUNDERSTORM OVER DOWNTOWN. GOOD DAY TO BE INDOORS.', 3000); }
+  if (out && G.inCar && WX.wet > .5 && !WX.said.wet) { WX.said.wet = true; toast('WET ROADS: LESS GRIP, LONGER BRAKING', 2400); }
+  // HUD readout: conditions and temperature
+  const temp = Math.round(lerp(71, 93, clamp((G.gm - 450) / 420, 0, 1)) - clamp((G.gm - 960) / 140, 0, 1) * 8 - r * 9);
+  setText('wx', (WX.storm ? 'T-STORM' : r > .15 ? 'RAIN' : G.gm > 1060 ? 'CLEAR' : 'SUNNY') + '  ' + temp + '\u00b0F');
+}
+function weatherSky() {   // called from updateSky: grey out the sky and the light when it rains
+  const r = WX.rain; if (r <= .001 && !WX.flash) return;
+  skyCol.lerp(_wxGrey, r * .62); zenCol.lerp(_wxZen, r * .72);
+  hemi.intensity *= 1 - .28 * r; sun.intensity *= 1 - .6 * r;
+  if (WX.flash > 0) hemi.intensity += WX.flash * (reduceMotion() ? .3 : 1.1);
+}
+
 /* ============================ SHIFT SETUP (Daily Shift / Free Play) ============================ */
 function setupRun(mode) {
   RUN.mode = mode; RUN.key = mode === 'daily' ? todayKey() : null;
@@ -1760,7 +1848,7 @@ function setupRun(mode) {
   CGROUPS = chosen.map((g, i) => ({ name: g.name, items: g.items.slice(), color: CCOLORS[i] }));
   SCRUM = shuffled((CONTENT.standup || []).filter(q => q.ok && q.bad && q.bad.length >= 2), r).slice(0, 3);
   G.callAt = 560 + r() * 220;                          // 9:20 AM - 1:00 PM, always before the day can end
-  buildRunCollectibles(r); setupSide(r);
+  buildRunCollectibles(r); setupSide(r); setupWeather(r);
 }
 const loadDaily = () => store.get('mgs-daily', {});
 
@@ -1783,7 +1871,9 @@ const ACH = [
   ['daily', 'DAILY GRIND', 'Finish a Daily Shift'],
   ['streak', 'REGULAR', 'Finish Daily Shifts on 3 different days'],
   ['near', 'THREADING THE NEEDLE', 'Pull off 10 near misses in one shift'],
-  ['side', 'TEAM PLAYER', 'Finish the coffee run and the carpool in one shift']
+  ['side', 'TEAM PLAYER', 'Finish the coffee run and the carpool in one shift'],
+  ['storm', 'STORM CHASER', 'Park at EY while it is raining'],
+  ['photo', 'SHUTTERBUG', 'Take a picture in photo mode']
 ];
 const achGot = store.get('mgs-ach', {});
 const achQ = []; let achT = 0;
@@ -1822,7 +1912,7 @@ function recordCommute() {
     const t = G.commuteT = Math.round(G.runT * 10) / 10, b = ghost.best, rec = !b || t < b.t;
     if (rec) { ghost.best = { t, f: ghost.rec.slice() }; store.set('mgs-ghost', ghost.best); }
     toast('PARKED IN ' + fmtSecs(t) + (rec ? (b ? '. NEW COMMUTE RECORD!' : '. RECORD SET: BEAT THE GHOST NEXT TIME!') : '. RECORD: ' + fmtSecs(b.t)), 2600);
-    if (t < 50) unlock('speed');
+    if (t < 50) unlock('speed'); if (WX.rain > .3) unlock('storm');
   }
 }
 function updateGhost() {
@@ -2088,7 +2178,7 @@ function updateHUD(dt) {
   if (lapOn) setText('lap', 'COMMUTE ' + fmtSecs(Math.floor(G.runT * 10) / 10) + (ghost.best ? '  ·  RECORD ' + fmtSecs(ghost.best.t) : ''));
   updateAchBanner(dt);
   updateEdgeArrow();
-  setText('keys', G.inCar ? 'W GAS  ·  S REVERSE  ·  A/D STEER  ·  SPACE DRIFT  ·  E EXIT  ·  R RADIO  ·  P PAUSE' : 'WASD MOVE  ·  SHIFT SPRINT  ·  E INTERACT  ·  F FAST-FORWARD  ·  P PAUSE  ·  M MUTE');
+  setText('keys', G.inCar ? 'W GAS  ·  S REVERSE  ·  A/D STEER  ·  SPACE DRIFT  ·  E EXIT  ·  R RADIO  ·  C PHOTO  ·  P PAUSE' : 'WASD MOVE  ·  SHIFT SPRINT  ·  E INTERACT  ·  F FAST-FORWARD  ·  C PHOTO  ·  P PAUSE  ·  M MUTE');
   updateCash(dt); setW('rpg-fill', Math.min(100, G.score / 5000 * 100));
   setText('token-val', Math.round(G.token) + '%'); setW('token-fill', G.token); setText('hunger-val', Math.round(G.hunger) + '%'); setW('hunger-fill', G.hunger);
   setCls($('meters'), 'hot', G.token > 85); setCls($('portrait'), 'sweaty', G.token > 85); setCls($('portrait'), 'gold', G.buff);
@@ -2231,9 +2321,117 @@ function updateCamera(dt, title) {
   camera.lookAt(camLook); camera.fov = lerp(camera.fov, fov, damp(4, dt)); camera.updateProjectionMatrix();
 }
 
+
+/* ============================ PHOTO MODE ============================
+   Freezes the shift, hides the HUD and hands over an orbit camera around Matt (or the Camry).
+   Five colour filters preview live (SVG colour matrices on the canvas) and are baked into the saved
+   picture with the same matrices, plus an optional caption frame. */
+const satM = k => { const a = .2126 * (1 - k), b = .7152 * (1 - k), c = .0722 * (1 - k); return [a + k, b, c, 0, 0, a, b + k, c, 0, 0, a, b, c + k, 0, 0]; };
+const noirM = (() => { const c = 1.35, o = .5 - .5 * c; return [.2126 * c, .7152 * c, .0722 * c, 0, o, .2126 * c, .7152 * c, .0722 * c, 0, o, .2126 * c, .7152 * c, .0722 * c, 0, o]; })();
+const PHF = [
+  { k: 'none', n: 'NONE' },
+  { k: 'vivid', n: 'VIVID', m: satM(1.5) },
+  { k: 'golden', n: 'GOLDEN HOUR', m: [1.12, .12, 0, 0, .03, .04, 1.0, 0, 0, .01, 0, .02, .8, 0, 0] },
+  { k: 'neon', n: 'NEON NIGHTS', m: [1.18, 0, .16, 0, 0, 0, .86, .12, 0, 0, .18, .08, 1.22, 0, .03] },
+  { k: 'noir', n: 'NOIR', m: noirM }
+];
+(() => {   // the live-preview filters
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'); svg.setAttribute('width', 0); svg.setAttribute('height', 0); svg.style.position = 'absolute';
+  PHF.forEach(f => { if (!f.m) return; const fl = document.createElementNS(ns, 'filter'); fl.id = 'phf-' + f.k; fl.setAttribute('color-interpolation-filters', 'sRGB');
+    const cm = document.createElementNS(ns, 'feColorMatrix'); cm.setAttribute('type', 'matrix'); cm.setAttribute('values', f.m.join(' ') + ' 0 0 0 1 0'); fl.appendChild(cm); svg.appendChild(fl); });
+  document.body.appendChild(svg);
+})();
+const ph = { on: false, yaw: 0, pitch: .4, dist: 18, tgt: new THREE.Vector3(), f: 0, frame: true, tag: true, ptrs: new Map(), pinch: 0 };
+const photoAllowed = () => G.mode === 'play' && !G.paused && !G.modal && !G.transition && !(G.epi && G.epi.stage !== 'drive') && $('m-call').classList.contains('hidden');
+function photoEnter() {
+  if (ph.on || !photoAllowed()) return;
+  ph.on = G.photo = true; Snd.click(); Snd.suspend();
+  (G.inCar && G.loc === 'ext' ? ph.tgt.copy(camry.position) : matt.getWorldPosition(ph.tgt)); ph.tgt.y += G.inCar ? 1.4 : 2.4;
+  const off = camera.position.clone().sub(ph.tgt); ph.dist = clamp(off.length(), 6, 70); ph.pitch = clamp(Math.asin(off.y / off.length()), .04, 1.35); ph.yaw = Math.atan2(off.x, off.z);
+  arrow.visible = false; document.body.classList.add('photo'); $('photo').classList.remove('hidden'); renderPhotoUI();
+}
+function photoExit() {
+  if (!ph.on) return; ph.on = G.photo = false; canvas.style.filter = ''; matt.userData.spr.visible = true;
+  document.body.classList.remove('photo'); $('photo').classList.add('hidden'); $('photo-view').classList.add('hidden');
+  Snd.resume(); last = performance.now(); Snd.click();
+}
+function renderPhotoUI() {
+  const box = $('ph-filters'); box.innerHTML = '';
+  PHF.forEach((f, i) => { const b = document.createElement('button'); b.className = 'phf' + (i === ph.f ? ' on' : ''); b.innerHTML = f.n + '<span class="kh num">' + (i + 1) + '</span>';
+    b.addEventListener('click', () => { ph.f = i; Snd.click(); renderPhotoUI(); }); box.appendChild(b); });
+  canvas.style.filter = PHF[ph.f].m ? 'url(#phf-' + PHF[ph.f].k + ')' : '';
+  $('ph-frame').textContent = 'CAPTION: ' + (ph.frame ? 'ON' : 'OFF'); $('ph-tag').textContent = 'NAMEPLATE: ' + (ph.tag ? 'ON' : 'OFF');
+  matt.userData.spr.visible = ph.tag;
+}
+function updatePhoto(dt) {
+  ph.yaw -= stickX() * 1.6 * dt; ph.pitch = clamp(ph.pitch - stickY() * 1.1 * dt, .04, 1.35);
+  const cp = Math.cos(ph.pitch); camera.position.set(ph.tgt.x + Math.sin(ph.yaw) * cp * ph.dist, ph.tgt.y + Math.sin(ph.pitch) * ph.dist, ph.tgt.z + Math.cos(ph.yaw) * cp * ph.dist);
+  if (camera.position.y < .6) camera.position.y = .6;
+  camera.lookAt(ph.tgt); camera.fov = lerp(camera.fov, 50, damp(6, dt)); camera.updateProjectionMatrix();
+  skyDome.position.copy(camera.position);
+}
+const zoomPhoto = k => { ph.dist = clamp(ph.dist * k, 4, 90); };
+(() => {   // drag to orbit, pinch or wheel to zoom
+  const el = $('ph-touch');
+  el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); ph.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); ph.pinch = 0; });
+  el.addEventListener('pointermove', e => {
+    const p = ph.ptrs.get(e.pointerId); if (!p) return;
+    if (ph.ptrs.size === 1) { ph.yaw -= (e.clientX - p.x) * .008; ph.pitch = clamp(ph.pitch + (e.clientY - p.y) * .006, .04, 1.35); }
+    p.x = e.clientX; p.y = e.clientY;
+    if (ph.ptrs.size === 2) { const [a, b] = [...ph.ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (ph.pinch) zoomPhoto(ph.pinch / d); ph.pinch = d; }
+  });
+  const up = e => { ph.ptrs.delete(e.pointerId); ph.pinch = 0; };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', e => { e.preventDefault(); zoomPhoto(1 + clamp(e.deltaY, -100, 100) * .0012); }, { passive: false });
+})();
+function photoShoot() {
+  updatePhoto(0); renderer.render(scene, camera);
+  const src = renderer.domElement, W = src.width, H = src.height, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d'); x.drawImage(src, 0, 0);
+  const m = PHF[ph.f].m;
+  if (m) { const img = x.getImageData(0, 0, W, H), d = img.data;
+    for (let i = 0; i < d.length; i += 4) { const r = d[i], g = d[i + 1], b = d[i + 2];
+      d[i] = m[0] * r + m[1] * g + m[2] * b + m[4] * 255; d[i + 1] = m[5] * r + m[6] * g + m[7] * b + m[9] * 255; d[i + 2] = m[10] * r + m[11] * g + m[12] * b + m[14] * 255; }
+    x.putImageData(img, 0, 0); }
+  const vg = x.createRadialGradient(W / 2, H * .45, Math.min(W, H) * .45, W / 2, H * .45, Math.max(W, H) * .75); vg.addColorStop(0, 'rgba(42,12,58,0)'); vg.addColorStop(1, 'rgba(42,12,58,.45)'); x.fillStyle = vg; x.fillRect(0, 0, W, H);
+  if (ph.frame) {
+    const u = H / 720, pad = 28 * u, g = x.createLinearGradient(0, H - 150 * u, 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.55)'); x.fillStyle = g; x.fillRect(0, H - 150 * u, W, 150 * u);
+    x.textBaseline = 'alphabetic'; x.fillStyle = '#fff'; x.font = 'italic 900 ' + Math.round(34 * u) + 'px Impact, "Arial Black", Arial'; x.fillText('MATT GILMAN SIMULATOR', pad, H - pad - 26 * u);
+    const zn = G.loc === 'int' ? 'EY OFFICE' : (ZN[G.zone] || 'TALLAHASSEE'); x.fillStyle = '#7be8ff'; x.font = '800 ' + Math.round(15 * u) + 'px Arial';
+    x.fillText((zn + '  \u00b7  ' + fmtShort(G.gm) + '  \u00b7  ' + $('wx').textContent).toUpperCase(), pad, H - pad);
+  }
+  Snd.resume(); Snd.shutter(); setTimeout(() => ph.on && Snd.suspend(), 260);
+  const fl = $('ph-flash'); fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go'); unlock('photo');
+  cv.toBlob(blob => { if (!blob) return; ph.blob = blob; if (ph.url) URL.revokeObjectURL(ph.url); ph.url = URL.createObjectURL(blob);
+    $('pv-img').src = ph.url; $('pv-save').href = ph.url; $('pv-save').download = 'matt-gilman-' + fmtShort(G.gm).replace(/[: ]/g, '') + '.jpg';
+    const file = new File([blob], 'matt-gilman-photo.jpg', { type: 'image/jpeg' }); ph.file = file;
+    $('pv-share').classList.toggle('hidden', !(navigator.canShare && navigator.canShare({ files: [file] })));
+    $('photo-view').classList.remove('hidden'); }, 'image/jpeg', .92);
+}
+$('pv-share').addEventListener('click', async () => { try { await navigator.share({ files: [ph.file], title: 'Matt Gilman Simulator' }); } catch (_) {} });
+$('pv-close').addEventListener('click', () => $('photo-view').classList.add('hidden'));
+$('ph-shot').addEventListener('click', () => photoShoot());
+$('ph-exit').addEventListener('click', () => photoExit());
+$('ph-frame').addEventListener('click', () => { ph.frame = !ph.frame; Snd.click(); renderPhotoUI(); });
+$('ph-tag').addEventListener('click', () => { ph.tag = !ph.tag; Snd.click(); renderPhotoUI(); });
+$('photo-btn').addEventListener('click', () => photoEnter());
+function photoKey(e) {
+  const c = e.code;
+  if (c === 'Escape' || c === 'KeyC') { if (!e.repeat) { if (!$('photo-view').classList.contains('hidden')) $('photo-view').classList.add('hidden'); else photoExit(); } return true; }
+  if (c === 'Space' || c === 'Enter') { if (!e.repeat) photoShoot(); return true; }
+  if (/^Digit[1-5]$/.test(c)) { ph.f = +c.slice(5) - 1; renderPhotoUI(); return true; }
+  if (c === 'KeyQ' || c === 'Minus' || c === 'NumpadSubtract') { zoomPhoto(1.08); return true; }
+  if (c === 'KeyE' || c === 'Equal' || c === 'NumpadAdd') { zoomPhoto(1 / 1.08); return true; }
+  if (c === 'KeyH') { if (!e.repeat) { ph.frame = !ph.frame; renderPhotoUI(); } return true; }
+  if (c === 'KeyN') { if (!e.repeat) { ph.tag = !ph.tag; renderPhotoUI(); } return true; }
+  if (c === 'KeyP' || c === 'KeyM' || c === 'KeyF' || c === 'KeyR') return true;
+  return false;   // WASD / arrows fall through to the stick and orbit the camera
+}
+
 /* ============================ PAUSE / MUTE / HOTKEYS ============================ */
 function setPaused(on) {
   if (G.mode !== 'play' || G.paused === on) return;
+  if (on && ph.on) photoExit();
   G.paused = on; $('pause').classList.toggle('hidden', !on);
   if (on) Snd.suspend(); else { Snd.resume(); last = performance.now(); }
 }
@@ -2260,6 +2458,7 @@ function hotkey(e) {
   if (panelOpen()) { if (c === 'Escape') { closePanels(); return true; } return c !== 'KeyM' ? true : (toggleMute(), true); }
   if (c === 'KeyM') { if (!e.repeat) toggleMute(); return true; }
   if (G.mode !== 'play') return false;
+  if (ph.on) return photoKey(e);
   if (G.paused) { if (!e.repeat && (c === 'KeyP' || c === 'Escape' || c === 'Enter' || c === 'Space')) setPaused(false); return true; }
   if (c === 'KeyP') { if (!e.repeat) setPaused(true); return true; }
   if (!$('m-call').classList.contains('hidden') && (c === 'KeyY' || c === 'KeyN')) {
@@ -2276,6 +2475,7 @@ function hotkey(e) {
   }
   if (c === 'Escape') { if (!e.repeat) setPaused(true); return true; }
   if (c === 'KeyF') { if (!e.repeat) fastForward(); return true; }
+  if (c === 'KeyC') { if (!e.repeat) photoEnter(); return true; }
   if (c === 'KeyR' && G.inCar && G.loc === 'ext') { if (!e.repeat) Radio.cycle(); return true; }
   return false;
 }
@@ -2301,7 +2501,7 @@ function startGame(mode) {
   if (G.mode !== 'title') return; mode = mode === 'free' ? 'free' : 'daily';
   setupRun(mode); closePanels();
   Snd.init(); G.mode = 'play'; G.runT = 0; setTimeout(rotateTip, 3600); $('title').classList.add('hidden'); $('hud').classList.remove('hidden'); $('controls').classList.remove('hidden');
-  if (G.idleJoy) G.idleJoy(); cine(mode === 'daily' ? 'DAILY SHIFT  ·  ' + dayLabel(RUN.key) : 'FREE PLAY', 'TALLAHASSEE, 7:30 AM'); setTimeout(() => { if (G.mode === 'play') toast('RUN TO YOUR BLACK CAMRY!', 2600); }, 3200); camSnap = true; G.zone = 1;
+  if (G.idleJoy) G.idleJoy(); cine(mode === 'daily' ? 'DAILY SHIFT  ·  ' + dayLabel(RUN.key) : 'FREE PLAY', 'TALLAHASSEE, 7:30 AM'); setTimeout(() => { if (G.mode === 'play') toast('RUN TO YOUR BLACK CAMRY!', 2600); }, 3200); setTimeout(() => { if (G.mode === 'play') toast(forecastText(), 3000); }, 6000); camSnap = true; G.zone = 1;
 }
 const startBtn = (id, mode) => { $(id).addEventListener('pointerdown', e => { e.preventDefault(); startGame(mode); }); $(id).addEventListener('click', () => startGame(mode)); };
 startBtn('start-btn', 'daily'); startBtn('free-btn', 'free');
@@ -2326,7 +2526,8 @@ const SETTING_OPTS = {
   lefty: [[false, 'RIGHT THUMB'], [true, 'LEFT THUMB']],
   bigbtn: [[false, 'NORMAL'], [true, 'LARGE']],
   ghost: [[true, 'ON'], [false, 'OFF']],
-  shake: [[true, 'ON'], [false, 'OFF']]
+  shake: [[true, 'ON'], [false, 'OFF']],
+  weather: [['auto', 'FORECAST'], ['clear', 'ALWAYS CLEAR'], ['rain', 'ALWAYS RAIN']]
 };
 function applySettings() {
   document.body.classList.toggle('lefty', !!SET.lefty); document.body.classList.toggle('bigbtn', !!SET.bigbtn);
@@ -2367,11 +2568,12 @@ function trackFps(raw) {
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = (now - last) / 1000, dt = Math.min(.05, raw); last = now; trackFps(raw);
+  if (G.mode === 'play' && ph.on) { updatePhoto(dt); renderer.render(scene, camera); return; }
   if (G.mode === 'play' && G.paused) { renderer.render(scene, camera); return; }
   if (G.mode === 'play') {
     update(dt);
-    const night = updateSky(G.gm), beam = camry.userData.beam; if (G.loc === 'ext') updateNight(G.gm);
-    beam.visible = night > .15 && G.loc === 'ext'; beam.material.opacity = night * .5;
+    updateWeather(dt); const night = updateSky(G.gm), beam = camry.userData.beam; if (G.loc === 'ext') updateNight(G.gm);
+    const lit = Math.max(night, WX.rain * .7); beam.visible = lit > .15 && G.loc === 'ext'; beam.material.opacity = lit * .5;
     if (G.mode === 'play') {
       // visuals follow state
       if (G.loc === 'int' && matt.parent !== intr) intr.add(matt);
@@ -2447,7 +2649,7 @@ function mergeStatic(root, skip, cell) {
 camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; camry.userData.driver.visible = false;
 matt.position.set(G.foot.x, 0, G.foot.z); matt.rotation.y = G.foot.h;
 resize(); camSnap = true;
-window.MGS = { G, RUN, SIDE, NIGHT, nearMiss, crash, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
+window.MGS = { G, RUN, SIDE, NIGHT, WX, ph, photoEnter, photoExit, photoShoot, nearMiss, crash, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
 requestAnimationFrame(frame);
 window.MGS_BOOTED = true;
 try { const m = sessionStorage.getItem('mgs-retry'); if (m) { sessionStorage.removeItem('mgs-retry'); startGame(m === 'free' ? 'free' : 'daily'); } } catch (_) {}
