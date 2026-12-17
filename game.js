@@ -274,9 +274,19 @@ envTex.mapping = THREE.EquirectangularReflectionMapping;
 envTex.encoding = THREE.LinearEncoding;          // canvas holds linear radiance, like the sky shader uniforms
 const envPMREM = new THREE.PMREMGenerator(renderer);
 envPMREM.compileEquirectangularShader();
-let envRT = null, envKey = '';
+// Cooled/desaturated copy of the sky equirect, PMREM-baked separately for car paint so warm sunrise/sunset light
+// reads as neutral highlights on dark paint instead of tinting it brown/mauve. Other materials keep scene.environment.
+const paintEnvCanvas = document.createElement('canvas'); paintEnvCanvas.width = 512; paintEnvCanvas.height = 256;
+const paintEnvCtx = paintEnvCanvas.getContext('2d');
+const paintEnvTex = new THREE.CanvasTexture(paintEnvCanvas);
+paintEnvTex.mapping = THREE.EquirectangularReflectionMapping;
+paintEnvTex.encoding = THREE.LinearEncoding;
+const paintEnvPMREM = new THREE.PMREMGenerator(renderer);
+paintEnvPMREM.compileEquirectangularShader();
+let envRT = null, paintEnvRT = null, envKey = '';
 function buildEnvEquirect(gm) {
   const W = envCanvas.width, H = envCanvas.height, img = envCtx.createImageData(W, H), d = img.data;
+  const pimg = paintEnvCtx.createImageData(W, H), pd = pimg.data;
   const top = zenCol, hor = skyCol, sunCol = sun.color, sd = _sunDir;
   const glow = (gm > 1075 ? clamp(1 - (gm - 1075) / 20, 0, 1) : 1) * (1 - WX.rain * .92);
   const nightK = Math.max(clamp((gm - 1025) / 45, 0, 1), clamp((478 - gm) / 26, 0, 1) * .8);
@@ -307,19 +317,28 @@ function buildEnvEquirect(gm) {
       }
       const o = (y * W + x) * 4;
       d[o] = Math.round(clamp(r, 0, 1) * 255); d[o + 1] = Math.round(clamp(g, 0, 1) * 255); d[o + 2] = Math.round(clamp(b, 0, 1) * 255); d[o + 3] = 255;
+      const lum = r * .2126 + g * .7152 + b * .0722;
+      pd[o] = Math.round(clamp((lum + (r - lum) * .15) * .92, 0, 1) * 255);
+      pd[o + 1] = Math.round(clamp((lum + (g - lum) * .15) * .98, 0, 1) * 255);
+      pd[o + 2] = Math.round(clamp((lum + (b - lum) * .15) * 1.08, 0, 1) * 255);
+      pd[o + 3] = 255;
     }
   }
   envCtx.putImageData(img, 0, 0); envTex.needsUpdate = true;
+  paintEnvCtx.putImageData(pimg, 0, 0); paintEnvTex.needsUpdate = true;
 }
 function updateEnv(gm) {
   const key = Math.floor(gm / 20) + '|' + Math.round(WX.rain * 6);
   if (key === envKey) return;
   envKey = key;
   buildEnvEquirect(gm);
-  const old = envRT;
+  const old = envRT, oldPaint = paintEnvRT;
   envRT = envPMREM.fromEquirectangular(envTex);
   scene.environment = envRT.texture;
+  paintEnvRT = paintEnvPMREM.fromEquirectangular(paintEnvTex);
+  camry.userData.paint.envMap = paintEnvRT.texture;
   if (old) old.dispose();
+  if (oldPaint) oldPaint.dispose();
 }
 function updateSky(gm) {
   const s = skyAt(gm);
@@ -483,7 +502,7 @@ function buildPerson(shirt, pants, brief) {
 
 function buildCamry() {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-  const paint = new THREE.MeshStandardMaterial({ color: lin(0x0f1116), roughness: .34, metalness: .18, envMapIntensity: 1.2 });   // its own material so the garage can repaint it
+  const paint = new THREE.MeshStandardMaterial({ color: lin(0x0f1116), roughness: .34, metalness: .18, envMapIntensity: .7 });   // its own material so the garage can repaint it
   body.add(at(box(3.3, 1.0, 7.0, paint), 0, 1.0, 0));
   body.add(at(box(2.9, .95, 3.4, paint), 0, 1.95, -.5));
   const glass = new THREE.MeshStandardMaterial({ color: lin(0x24344a), transparent: true, opacity: .55, roughness: .08, metalness: .85, envMapIntensity: 1.4 });

@@ -233,3 +233,7 @@ dependencies, no CDN; static GitHub Pages deployment is unchanged.
   Cycles Blender bake abandoned for the height-field fallback; lazy PBR map attachment
   added after observing file:// decode timing. No gameplay, controls, HUD, content.js,
   garage feature set, `mergeStatic` or adaptive-resolution logic was removed.
+
+### 4E — Paint colour-fidelity fix
+- Camry paint `envMapIntensity 1.2 -> 0.7` (`roughness .34`, `metalness .18` unchanged) plus a paint-only PMREM baked from the same sky equirect desaturated 85% toward luma and cooled (`r*0.92, g*0.98, b*1.08`); `scene.environment` for glass/chrome/rims and other vehicles is untouched.
+- Verified with `applyLook` garage captures: Midnight Black reads black with cool sky highlights while Pearl White, Garnet Red and Capitol Gold still read correctly; `mgs-p4e-garage.png` captured from fresh `git archive HEAD` in headless Chromium with zero page errors.
