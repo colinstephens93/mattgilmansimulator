@@ -69,7 +69,7 @@ Your all-time best, today's Daily Shift best and your commute record are saved o
 
 **Share result card** builds an image of the run (rank stamp, score, Matt's photo, the RPG for an S-rank, and a few stats). On iPhone it opens the share sheet with the image attached; on a laptop it shows the card with **Save image** and **Copy score text** buttons.
 
-There are 16 **achievements** (Early Bird, Speed Commuter, Cone Zone, Perfect Connections, Date Night and more). Open the list from the title screen. Unlocking one mid-run shows a banner.
+There are 18 **achievements** (Early Bird, Speed Commuter, Cone Zone, Threading the Needle, Team Player, Perfect Connections, Date Night and more). Open the list from the title screen. Unlocking one mid-run shows a banner.
 
 ### Commute record and ghost car
 
@@ -90,7 +90,18 @@ The game has a sunset-and-neon open-world style. All of it is original to this g
 - **Cinematics:** each run opens with letterbox bars and a caption ("TALLAHASSEE, 7:30 AM"), and date night gets its own. Finishing an objective shows a big **OBJECTIVE COMPLETE** banner with a sting. Crossing into a new part of town shows the area name bottom-right.
 - **Heat:** launching cones, crashing and flooring it off-road earn up to five stars, and at three or more the screen edges flash red and blue. Nothing chases Matt and nothing fails. Once the heat cools off you bank a bonus of 120 points per star you reached ("Heat cleared" on the results screen).
 - **Car radio:** three made-up stations, NEON 88.3 (sunset synthwave), TRUNK 101.9 (Panhandle bass) and MAGNOLIA 94.1 (smooth yacht groove), plus RADIO OFF. Every song is generated live with Web Audio, so there are no recordings. It plays only while Matt is driving. Press R or tap the radio button to change station; your station is remembered.
+- **Night lights:** windows glow warm, street lamps along the commute light up with pools of light on the road, and neon signs switch on (RailHouse's OPEN and COLD BEER, Magnolia Diner, Live Music, a downtown hotel, the Capital Brew drive-thru and a 24-hour gas sign). They are still on at 7:30 AM and fade out by about 7:50, then come back at dusk for date night.
+- **Near misses:** pass close to a moving car (or a pedestrian) at speed without touching it for +75 (+60 for a pedestrian). Chain them within four seconds for a multiplier, up to x5. Each one adds a little heat.
 - **Title screen:** sunset key art with a striped sun, palm silhouettes and a glass title card.
+
+## Side jobs (optional, on the morning commute)
+
+Two cyan rings on the way to work offer optional side jobs, marked C and P on the radar. Neither one is required, and both end when Matt badges in.
+
+- **Coffee run:** roll slowly (under about 9) through the Capital Brew drive-thru on the corridor to pick up four cold brews. Every hard crash spills one. Parking in the EY zone delivers them for 75 points per cup, plus 150 if none spilled.
+- **Carpool:** stop at the bus stop on the cross street past Cascades Park to pick up a coworker. Who it is changes each shift and is the same for everyone on a Daily Shift. Drop them at the EY zone for 300 points, minus 50 per crash (never under 100), plus 100 for a smooth ride. Riders react out loud to crashes and near misses.
+
+A status line under the commute timer shows the job in progress. Finishing both in one shift unlocks **Team Player**.
 
 ## Ashlyn's call and date night
 
@@ -141,6 +152,7 @@ The EY office has coworkers: three heads-down at their desks, two already waitin
 
 - `connections`: each group has a `name` and exactly 4 `items`. Each shift uses 4 groups. Keep items short (they sit on small tiles), and don't reuse an item in two groups (a group that repeats an item already chosen is skipped).
 - `standup`: each round has `who`, `say`, the right reply `ok`, and exactly 2 wrong replies in `bad`. Each shift uses 3.
+- `carpool`: riders for the carpool side job. Each has a `name`, a `team`, a pickup line `hi`, a list of `bump` reactions to crashes, a list of `near` reactions to near misses, and a drop-off line `bye`.
 - `copilotValid` / `copilotTraps`: `[title, diff]` pairs. Start diff lines with `+` or `-` and separate lines with `\n`. About 1 in 5 cards is a trap.
 
 Changing these lists changes which puzzles each Daily Shift date gets, so edit them before people compare scores for a day rather than during it.

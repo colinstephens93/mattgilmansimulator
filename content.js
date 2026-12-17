@@ -69,6 +69,13 @@ window.MGS_CONTENT = {
     ['Fix typo in error message', '- "Paymnet failed"\n+ "Payment failed"'],
     ['Make button keyboard accessible', '- <div onclick={save}>Save</div>\n+ <button onClick={save}>Save</button>']
   ],
+  // carpool riders for the optional commute side job: hi on pickup, bump/near are random reactions, bye at drop-off
+  carpool: [
+    { name: 'DANA', team: 'AUDIT', hi: 'You are a lifesaver. The bus is 40 minutes late.', bump: ['My latte!', 'Is that how they drive in Southwood?', 'I am billing this to wellness.'], near: ['That was CLOSE.', 'I saw my whole career flash before my eyes.'], bye: 'Same time tomorrow? I will bring donuts.' },
+    { name: 'MARCUS', team: 'TAX', hi: 'Thanks, man. My car is in the shop. Again.', bump: ['Bro.', 'That is a deductible event.', 'I felt that in my spine.'], near: ['Easy there, quarterly close.', 'Are we late or something?!'], bye: 'Appreciate you. First Copilot approval is on me.' },
+    { name: 'PRIYA', team: 'CONSULTING', hi: 'Perfect timing, I have a 9 AM I cannot miss.', bump: ['I am putting this in your feedback.', 'My laptop is in this bag!'], near: ['Let us circle back on that maneuver.', 'Not a best practice!'], bye: 'Great sync. Let us do this again.' },
+    { name: 'KEVIN', team: 'IT', hi: 'Have you tried turning the bus off and on again?', bump: ['Unhandled exception!', 'That is going in a ticket.'], near: ['Latency is fine, collision avoidance is not.', 'Whoa, ping spike.'], bye: 'Thanks. If your badge does not work, it was not me.' }
+  ],
   copilotTraps: [
     ['Commit .env AWS keys to public repo', '+ AWS_SECRET_ACCESS_KEY=AKIA7XJ2...\n+ git push origin main --force'],
     ['DROP TABLE production_clients', '+ DROP TABLE production_clients;\n+ -- tests pass locally, ship it'],

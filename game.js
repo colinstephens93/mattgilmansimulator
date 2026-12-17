@@ -127,6 +127,7 @@ const Snd = {
     this.tone(55, .7, 'sine', .3, -20); this.noise(.5, .12, 400);
     [[220, 277, 330], [247, 311, 370]].forEach((c, i) => c.forEach(f => { this.tone(f, .5, 'sawtooth', .045, 0, i * .16); this.tone(f * 2, .35, 'triangle', .04, 0, i * .16); }));
   },
+  swish() { this.noise(.32, .2, 900, 0, 'bandpass'); this.tone(500, .28, 'sine', .07, 700); },
   whoop() { this.tone(700, .22, 'square', .05, 500); this.tone(1200, .22, 'square', .05, -500, .22); },
   sad() { [392, 349, 311, 262].forEach((f, i) => this.tone(f, .3, 'triangle', .15, 0, i * .25)); },
   level() { return this.muted ? 0 : .65 * SET.vol / 100; },
@@ -443,12 +444,24 @@ function facadeImg(kind) {
   x.strokeStyle = '#e8e8ee'; x.lineWidth = 3; x.strokeRect(12, 14, 40, 30);
   return facadeSrc[kind] = c;
 }
+// the same window layout as facadeImg, black except for a warm lit pane: used as the emissive map so windows glow after dark
+const glowSrc = {};
+function facadeGlowImg(kind) {
+  if (glowSrc[kind]) return glowSrc[kind];
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  x.fillStyle = '#000'; x.fillRect(0, 0, 64, 64);
+  const g = x.createLinearGradient(0, 14, 0, 44); g.addColorStop(0, '#ffe3a6'); g.addColorStop(1, '#ff9e4a');
+  x.fillStyle = g; x.fillRect(13, 15, 38, 28);
+  x.fillStyle = '#5a2c10'; x.fillRect(13, 15, 38, 4); x.fillRect(30, 15, 3, 28);   // blind and mullion
+  return glowSrc[kind] = c;
+}
 const facadeMats = {};
 function facadeMat(kind, color, rw, rh) {
   rw = Math.max(1, Math.round(rw)); rh = Math.max(1, Math.round(rh));
   const k = kind + color + rw + 'x' + rh; if (facadeMats[k]) return facadeMats[k];
   const t = new THREE.CanvasTexture(facadeImg(kind)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rw, rh);
-  return facadeMats[k] = new THREE.MeshToonMaterial({ color, map: t, gradientMap: gradTex });
+  const e = new THREE.CanvasTexture(facadeGlowImg(kind)); e.wrapS = e.wrapT = THREE.RepeatWrapping; e.repeat.set(rw, rh);
+  return facadeMats[k] = new THREE.MeshToonMaterial({ color, map: t, emissiveMap: e, emissive: 0x000000, gradientMap: gradTex });
 }
 function addBuilding(x, z, w, d, h, color, o = {}) {
   const kind = o.kind || 'plain', story = 5, wall = facadeMat(kind, color, 1, 1);
@@ -482,6 +495,44 @@ function labelPlane(text, w, h, bg, fg, sub) {
     if (sub) { x.font = '800 ' + H * .2 + 'px Arial'; x.fillText(sub, W / 2, H * .8); }
   });
   return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex }));
+}
+
+
+/* ----- night lights: lit windows, street lamps and neon signs, all driven by one 0..1 glow value ----- */
+const NIGHT = { glow: -1, neon: [], halo: [],
+  head: new THREE.MeshBasicMaterial({ color: 0x9a9890 }),
+  pool: new THREE.MeshBasicMaterial({ map: null, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffc77a }) };
+const haloTex = textTex(128, 128, (x, w, h) => { const g = x.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2); g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(.35, 'rgba(255,255,255,.35)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, w, h); });
+NIGHT.pool.map = haloTex;
+function addLamp(x, z, ang) {   // ang: direction the arm reaches toward the road
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = ang;
+  g.add(at(cyl(.16, .22, 7, 6, 0x2b2d36), 0, 3.5, 0)); g.add(at(box(.18, .18, 2.6, 0x2b2d36), 0, 6.9, 1.2));
+  g.add(at(box(.7, .28, 1.1, NIGHT.head), 0, 6.75, 2.4));
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(11, 11), NIGHT.pool); pool.rotation.x = -Math.PI / 2; pool.position.set(0, .17, 3.4); g.add(pool);
+  ext.add(g); extC.circles.push({ x, z, r: .4 });
+}
+function neonSign(text, sub, col, w, h) {   // dark panel with tube lettering; unlit grey by day, bright plus a halo at night
+  const tex = textTex(512, Math.round(512 * h / w), (x, W, H) => {
+    x.fillStyle = '#0d0614'; x.fillRect(0, 0, W, H); x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.shadowColor = col; x.shadowBlur = 18; x.strokeStyle = col; x.lineWidth = 6; x.strokeRect(10, 10, W - 20, H - 20);
+    x.font = 'italic 900 ' + (sub ? H * .46 : H * .6) + 'px Arial Black, Arial'; x.fillStyle = '#fff'; x.fillText(text, W / 2, sub ? H * .42 : H / 2);
+    x.fillStyle = col; x.globalAlpha = .9; x.fillText(text, W / 2, sub ? H * .42 : H / 2); x.globalAlpha = 1;
+    if (sub) { x.font = '800 ' + H * .17 + 'px Arial'; x.fillStyle = col; x.fillText(sub, W / 2, H * .8); }
+  });
+  const mat = new THREE.MeshBasicMaterial({ map: tex, color: 0x6c6c6c }), m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  const hm = new THREE.MeshBasicMaterial({ map: haloTex, color: col, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const halo = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.9, h * 2.4), hm); halo.position.z = .05; m.add(halo);
+  NIGHT.neon.push(mat); NIGHT.halo.push(hm); return m;
+}
+// 7:30 AM still has the lamps on (fading by about 7:50); dusk brings everything back for date night
+const nightGlow = gm => Math.max(clamp((gm - 1025) / 45, 0, 1), clamp((478 - gm) / 26, 0, 1) * .8);
+const _wc = new THREE.Color(0xffc068);
+function updateNight(gm) {
+  const k = Math.round(nightGlow(gm) * 50) / 50; if (k === NIGHT.glow) return; NIGHT.glow = k;
+  for (const key in facadeMats) facadeMats[key].emissive.copy(_wc).multiplyScalar(k * .9);
+  NIGHT.head.color.setHex(0x9a9890).lerp(_ca.setHex(0xfff1c4), k);
+  NIGHT.pool.opacity = k * .55; NIGHT.pool.visible = k > .02;
+  NIGHT.neon.forEach(m => m.color.setScalar(.42 + .58 * k)); NIGHT.halo.forEach(m => { m.opacity = k * .5; m.visible = k > .02; });
 }
 
 /* ---- terrain hills (Cascades Park) ---- */
@@ -618,6 +669,37 @@ function buildExterior() {
   tavZone.rotation.x = -Math.PI / 2; tavZone.position.set(TAV.zx, .2, TAV.zz); tavZone.visible = false; ext.add(tavZone);
   tavRing = new THREE.Mesh(new THREE.RingGeometry(3, 3.9, 28), new THREE.MeshBasicMaterial({ color: 0xff7ac8, transparent: true, opacity: .8, side: THREE.DoubleSide }));
   tavRing.rotation.x = -Math.PI / 2; tavRing.position.set(TAV.door.x, .3, TAV.door.z); tavRing.visible = false; ext.add(tavRing);
+
+
+  /* ---------- street lamps along the commute, neon on the nightlife blocks ---------- */
+  ROUTE_SEG.forEach((g, gi) => {
+    const len = g.l, ux = g.dx, uz = g.dz, nx = -uz, nz = ux;
+    for (let t = 18; t < len - 14; t += 34) {
+      const side = (Math.round(t / 34) + gi) % 2 ? 1 : -1, off = 11.2, x = g.a[0] + ux * t + nx * off * side, z = g.a[1] + uz * t + nz * off * side;
+      if (roadClear(x, z) < 1.5 || overlapsPlaced(x, z, .5, .5, 1) || inRect(x, z, LOT, 4) || inRect(x, z, PARK, -2)) continue;
+      addLamp(x, z, Math.atan2(-nx * side, -nz * side));
+    }
+  });
+  const sgn = (m, x, y, z, ry) => { m.position.set(x, y, z); m.rotation.y = ry || 0; ext.add(m); return m; };
+  sgn(neonSign('OPEN', '', '#ff4fa3', 3.6, 1.6), TAV.x - 8, 4.4, tf + .16);
+  sgn(neonSign('COLD BEER', 'LIVE TRIVIA TUESDAY', '#7be8ff', 4.6, 2), TAV.x + 8, 4.6, tf + .16);
+  sgn(neonSign('MAGNOLIA DINER', 'OPEN LATE', '#ff4fa3', 14, 3.4), 205, 9.6, -572.8);
+  sgn(neonSign('LIVE MUSIC', 'TONIGHT', '#ffcf4a', 11, 3.2), 322, 12.8, -572.8);
+  sgn(neonSign('HOTEL', 'VACANCY', '#ff8a4c', 3, 7), 471.2, 9, -425, -Math.PI / 2);
+  // a freestanding pole sign at the Southwood exit
+  ext.add(at(box(.35, 7, .35, 0x2b2d36), -46, 3.5, -12.5)); sgn(neonSign('24 HR GAS', 'COLD DRINKS', '#6cf08e', 6, 2.6), -46, 8.2, -12.3);
+
+  /* ---------- side-job props: a drive-up coffee kiosk on the corridor, a bus stop on the cross street ---------- */
+  { const kx = 185.5, kz = -120;
+    addBuilding(kx, kz, 6, 7, 4.2, 0xf4efe6, { kind: 'plain', roofColor: 0x2a9d8f });
+    const aw = box(1.8, .25, 7.4, 0x2a9d8f); aw.position.set(kx + 3.6, 3.6, kz); aw.rotation.z = -.3; ext.add(aw);
+    sgn(neonSign('CAPITAL BREW', 'DRIVE-THRU', '#7be8ff', 6, 1.9), kx + 3.05, 5.6, kz, Math.PI / 2);
+    ext.add(at(box(.2, 1.4, 2.2, BM(0xffe2a0)), kx + 3.02, 2.2, kz)); }
+  { const bx = SIDE.carpool.x, bz = -291.5;
+    [-2.2, 2.2].forEach(dx => ext.add(at(box(.18, 3, .18, 0x2b2d36), bx + dx, 1.5, bz - .9)));
+    ext.add(at(box(5.2, .2, 2.4, 0x2a9d8f), bx, 3.05, bz)); ext.add(at(box(4.6, 2.4, .1, M(0x9fd6ff, { transparent: true, opacity: .45 })), bx, 1.6, bz - 1.05));
+    ext.add(at(box(3.4, .2, .8, 0x6b4a2a), bx, .75, bz - .5)); sgn(labelPlane('BUS', 1.6, 1, '#2a9d8f', '#ffffff'), bx + 2.6, 3.6, bz + .1);
+    addSolid(extC, bx, bz - .6, 5.2, 1.2); placed.push({ x: bx, z: bz, hw: 3, hd: 1.5 }); }
 
   /* ---------- trees ---------- */
   const trySpot = (x, z, s) => { if (roadClear(x, z) < 6 || inRect(x, z, LOT, 14) || overlapsPlaced(x, z, 2, 2, 2)) return; if (Math.hypot(x - 255, z + 580) < 30) return; addOak(x, z, s); };
@@ -1086,7 +1168,7 @@ function updatePuffs(dt) { for (const p of puffs) if (p.life > 0) { p.life -= dt
 function crash(imp) {
   if (imp < 4) return; Snd.thud(clamp(imp / 30, .12, .5)); const c = G.car;
   if (imp > 7) shakePortrait(); c.suspV -= clamp(imp * .18, 0, 6); camShake = Math.max(camShake, clamp(imp / 25, 0, 1));
-  if (imp > 10) addHeat(.45);
+  if (imp > 10) { addHeat(.45); sideReact('crash'); }
   if (imp > 16) { c.hood = 1; c.bumpV += imp * .6; }
 }
 function updateCar(dt) {
@@ -1224,6 +1306,7 @@ function updateActors(dt) {
           }
         }
       }
+      if (inCarExt) watchMiss(a, 6.2, 16, a.stun > 0, 11, 'car');
     } else {
       const ex = a.b[0] - a.a[0], ez = a.b[1] - a.a[1], len = Math.hypot(ex, ez);
       if (a.hitT > 0) { a.hitT -= dt; a.vy -= 38 * dt; a.y = Math.max(0, a.y + a.vy * dt); if (a.y === 0 && a.vy < 0) a.vy = 0; a.mesh.rotation.z += dt * 12; if (a.hitT <= 0) { a.mesh.rotation.z = 0; a.y = 0; } }
@@ -1236,8 +1319,25 @@ function updateActors(dt) {
           a.hitT = 1.5; a.vy = 13; Snd.tone(300, .2, 'triangle', .15, 300); popup('WHOA!', '#fff'); c.vx *= .93; c.vz *= .93;
         }
       }
+      if (inCarExt) watchMiss(a, 4.4, 12, a.hitT > 0, 10, 'ped');
     }
   }
+}
+
+
+/* ----- near misses: pass close to traffic or a pedestrian at speed without touching them. Chain them for a multiplier ----- */
+const nm = { chain: 0, t: -9 };
+function watchMiss(a, close, minSp, touching, far, kind) {
+  const c = G.car, d = dist(c.x, c.z, a.x, a.z);
+  if (touching) a.touched = true;
+  else if (d < close && Math.hypot(c.vx, c.vz) > minSp) a.close = true;
+  if (d > far) { if (a.close && !a.touched) nearMiss(kind); a.close = a.touched = false; }
+}
+function nearMiss(kind) {
+  nm.chain = G.t - nm.t < 4 ? Math.min(5, nm.chain + 1) : 1; nm.t = G.t;
+  const pts = (kind === 'ped' ? 60 : 75) * nm.chain; addScore(pts, 'near'); G.counts.near = (G.counts.near || 0) + 1;
+  popup((kind === 'ped' ? 'CLOSE SHAVE' : 'NEAR MISS') + (nm.chain > 1 ? ' x' + nm.chain : '') + '  +' + pts, '#7be8ff');
+  Snd.swish(); addHeat(.15); if (G.counts.near >= 10) unlock('near'); sideReact('near');
 }
 
 function updateCones(dt) {
@@ -1354,7 +1454,7 @@ function exitCar() {
   G.foot.x = c.x + Math.cos(c.h) * 3.8; G.foot.z = c.z - Math.sin(c.h) * 3.8; G.foot.h = c.h; G.foot.vx = G.foot.vz = 0;
   camry.userData.driver.visible = false; camry.userData.tailM.color.setHex(0x661111); camSnap = false;
 }
-function enterCar() { G.inCar = true; Radio.show(); camry.userData.driver.visible = true; Snd.tone(220, .1, 'square', .1); Snd.tone(330, .1, 'square', .1, 0, .1); }
+function enterCar() { G.inCar = true; Radio.show(); if (!G.flags.sideHint && !G.badged) { G.flags.sideHint = true; setTimeout(() => G.mode === 'play' && toast('OPTIONAL SIDE JOBS ON THE WAY: COFFEE RUN AND CARPOOL (CYAN RINGS)', 3200), 3400); } camry.userData.driver.visible = true; Snd.tone(220, .1, 'square', .1); Snd.tone(330, .1, 'square', .1, 0, .1); }
 function enterOffice() {
   G.transition = true; fade(true);
   setTimeout(() => {
@@ -1583,6 +1683,70 @@ function fastForward() {
   popup('FAST-FORWARD +' + bonus, '#ffe600'); Snd.ding(); toast('FAST-FORWARDED TO ' + fmtShort(t), 1800);
 }
 
+
+/* ============================ SIDE JOBS (optional, on the morning commute) ============================
+   Coffee run: roll slowly through the Capital Brew drive-thru, then get four cold brews to the EY lot. Every hard crash spills one.
+   Carpool: stop at the bus stop for a coworker and drop them at EY. Crashes cost points and earn complaints. */
+const SIDE = {
+  coffee: { key: 'coffee', name: 'COFFEE RUN', x: 196, z: -120, r: 7, maxSp: 9, state: 'open', cups: 4, spillT: 0 },
+  carpool: { key: 'carpool', name: 'CARPOOL', x: 380, z: -284, r: 7, maxSp: 4, state: 'open', bumps: 0, who: null, ped: null }
+};
+const DEFAULT_RIDERS = [{ name: 'DANA', team: 'AUDIT', hi: 'You are a lifesaver. The bus is 40 minutes late.', bump: ['My latte!', 'Is that how they drive in Southwood?'], near: ['That was CLOSE.', 'I saw my whole career flash before my eyes.'], bye: 'Same time tomorrow? I will bring donuts.' }];
+function sideJobs() { return [SIDE.coffee, SIDE.carpool]; }
+function buildSide() {
+  sideJobs().forEach(j => {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(j.r - 1.2, j.r, 32), new THREE.MeshBasicMaterial({ color: 0x7be8ff, transparent: true, opacity: .7, side: THREE.DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.set(j.x, .22, j.z); ext.add(ring); j.ring = ring;
+    const tag = nameTag(j.name, '#0d3b4a', '#7be8ff'); tag.position.set(j.x, 6, j.z); tag.scale.set(7, 1.75, 1); ext.add(tag); j.tag = tag;
+  });
+  const ped = buildPerson(0x3a6ee0, 0x2a2f3a, true); ped.position.set(SIDE.carpool.x - .6, 0, -289.6); ext.add(ped);
+  mergeStatic(ped, new Set([ped.userData.lL, ped.userData.lR]), 1e6); SIDE.carpool.ped = ped;
+}
+function setupSide(rng) {
+  const riders = (CONTENT.carpool && CONTENT.carpool.length ? CONTENT.carpool : DEFAULT_RIDERS);
+  const who = SIDE.carpool.who = riders[Math.floor(rng() * riders.length)];
+  const p = SIDE.carpool.ped; if (p.userData.tag) p.remove(p.userData.tag);
+  p.userData.tag = nameTag(who.name + ' · ' + who.team, '#0d3b4a', '#ffffff'); p.userData.tag.scale.set(6, 1.5, 1); p.add(p.userData.tag);
+}
+const pickLine = a => Array.isArray(a) ? a[Math.floor(Math.random() * a.length)] : a;
+function sideStart(j) {
+  j.state = 'active'; Snd.coin();
+  if (j.key === 'coffee') { j.cups = 4; popup('4 COLD BREWS ON BOARD', '#7be8ff'); toast('SIDE JOB: GET 4 COLD BREWS TO EY. EVERY CRASH SPILLS ONE!', 3000); say('Four cold brews for the team. Do not spill.', 2.6); }
+  else { j.bumps = 0; j.ped.visible = false; popup(j.who.name + ' HOPPED IN', '#7be8ff'); toast('SIDE JOB: DRIVE ' + j.who.name + ' TO EY. SMOOTH RIDE = BONUS!', 3000); say(j.who.name + ': "' + j.who.hi + '"', 3.2); }
+}
+function sideFinish(j) {
+  j.state = 'done'; let pts, sub;
+  if (j.key === 'coffee') { pts = j.cups * 75 + (j.cups === 4 ? 150 : 0); sub = 'COFFEE RUN  ' + j.cups + '/4 CUPS' + (j.cups === 4 ? '  ·  NOT A DROP SPILLED' : ''); }
+  else { const smooth = j.bumps === 0; pts = Math.max(100, 300 - j.bumps * 50) + (smooth ? 100 : 0); sub = 'CARPOOL' + (smooth ? '  ·  SMOOTH RIDE' : '  ·  ' + j.bumps + ' BUMP' + (j.bumps > 1 ? 'S' : '')); say(j.who.name + ': "' + j.who.bye + '"', 3); }
+  addScore(pts, 'side'); G.counts.side = (G.counts.side || 0) + 1; popup('SIDE JOB +' + pts, '#7be8ff');
+  banner('SIDE JOB COMPLETE', sub + '  +$' + pts, '#7be8ff');
+  if (SIDE.coffee.state === 'done' && SIDE.carpool.state === 'done') unlock('side');
+}
+let sideSayT = 0;
+function sideReact(ev) {
+  const cf = SIDE.coffee, cp_ = SIDE.carpool;
+  if (ev === 'crash') {
+    if (cf.state === 'active' && G.t - cf.spillT > 1) { cf.spillT = G.t; cf.cups--; Snd.noise(.3, .2, 1200);
+      if (cf.cups > 0) popup('SPILLED A COLD BREW  ' + cf.cups + '/4', '#ff8a4c');
+      else { cf.state = 'failed'; toast('ALL FOUR COLD BREWS ARE ON THE FLOOR MATS. SIDE JOB LOST.', 2800); } }
+    if (cp_.state === 'active') { cp_.bumps++; if (G.t - sideSayT > 2) { sideSayT = G.t; say(cp_.who.name + ': "' + pickLine(cp_.who.bump) + '"', 2.4); } }
+  } else if (ev === 'near' && cp_.state === 'active' && G.t - sideSayT > 5 && Math.random() < .6) { sideSayT = G.t; say(cp_.who.name + ': "' + pickLine(cp_.who.near) + '"', 2.4); }
+}
+function updateSide() {
+  const live = G.loc === 'ext' && !G.epi && !G.badged, c = G.car, sp = Math.hypot(c.vx, c.vz);
+  sideJobs().forEach(j => {
+    const show = live && j.state === 'open'; j.ring.visible = j.tag.visible = show;
+    if (show) { j.ring.material.opacity = .45 + .3 * Math.sin(G.t * 4); j.tag.position.y = 6 + Math.sin(G.t * 2.5) * .4;
+      if (G.inCar && dist(c.x, c.z, j.x, j.z) < j.r) { if (sp < j.maxSp) sideStart(j); else if (!j.hinted) { j.hinted = true; toast(j.key === 'coffee' ? 'SLOW DOWN TO GRAB THE COFFEE ORDER' : 'STOP TO PICK UP ' + j.who.name, 1800); } } }
+    if (j.state === 'active' && G.inCar && carInZone() && sp < 4) sideFinish(j);
+    if (j.state === 'active' && G.badged) j.state = 'failed';
+  });
+  if (SIDE.carpool.ped) SIDE.carpool.ped.visible = SIDE.carpool.state === 'open' && G.loc === 'ext';
+  // HUD line for the job in progress
+  const a = sideJobs().filter(j => j.state === 'active').map(j => j.key === 'coffee' ? 'COFFEE ' + j.cups + '/4 CUPS' : 'RIDER: ' + j.who.name + (j.bumps ? ' (' + j.bumps + ' BUMP' + (j.bumps > 1 ? 'S' : '') + ')' : ''));
+  setCls($('side'), 'hidden', !a.length); if (a.length) setText('side', 'SIDE JOB  ·  ' + a.join('  ·  '));
+}
+
 /* ============================ SHIFT SETUP (Daily Shift / Free Play) ============================ */
 function setupRun(mode) {
   RUN.mode = mode; RUN.key = mode === 'daily' ? todayKey() : null;
@@ -1596,7 +1760,7 @@ function setupRun(mode) {
   CGROUPS = chosen.map((g, i) => ({ name: g.name, items: g.items.slice(), color: CCOLORS[i] }));
   SCRUM = shuffled((CONTENT.standup || []).filter(q => q.ok && q.bad && q.bad.length >= 2), r).slice(0, 3);
   G.callAt = 560 + r() * 220;                          // 9:20 AM - 1:00 PM, always before the day can end
-  buildRunCollectibles(r);
+  buildRunCollectibles(r); setupSide(r);
 }
 const loadDaily = () => store.get('mgs-daily', {});
 
@@ -1617,7 +1781,9 @@ const ACH = [
   ['date', 'DATE NIGHT', 'Make it to RailHouse Tavern for the date'],
   ['business', 'ALL BUSINESS', 'Politely decline the date and still earn an S-rank'],
   ['daily', 'DAILY GRIND', 'Finish a Daily Shift'],
-  ['streak', 'REGULAR', 'Finish Daily Shifts on 3 different days']
+  ['streak', 'REGULAR', 'Finish Daily Shifts on 3 different days'],
+  ['near', 'THREADING THE NEEDLE', 'Pull off 10 near misses in one shift'],
+  ['side', 'TEAM PLAYER', 'Finish the coffee run and the carpool in one shift']
 ];
 const achGot = store.get('mgs-ach', {});
 const achQ = []; let achT = 0;
@@ -1729,7 +1895,7 @@ function finish(kind, reason, sub) {
     const keys = Object.keys(d).sort(); while (keys.length > 60) delete d[keys.shift()]; store.set('mgs-daily', d);
     unlock('daily'); if (Object.keys(d).length >= 3) unlock('streak');
   }
-  const rows = [['Core objectives', G.bd.obj], ['Arrival bonus (' + (G.arriveStr || 'never') + ')', G.bd.arrive], ['Time remaining / fast-forward', G.bd.time], ['Collectibles (' + G.counts.collect + '/' + collectibles.length + ')', G.bd.collect], ['Traffic cones (' + G.counts.cones + ')', G.bd.cones], ['Capitol drifts (' + G.counts.drifts + ')', G.bd.drift], ['Heat cleared (' + (G.counts.heat || 0) + 'x)', G.bd.heat || 0], ['Copilot reviews & connections', G.bd.other - G.dateScore]];
+  const rows = [['Core objectives', G.bd.obj], ['Arrival bonus (' + (G.arriveStr || 'never') + ')', G.bd.arrive], ['Time remaining / fast-forward', G.bd.time], ['Collectibles (' + G.counts.collect + '/' + collectibles.length + ')', G.bd.collect], ['Traffic cones (' + G.counts.cones + ')', G.bd.cones], ['Capitol drifts (' + G.counts.drifts + ')', G.bd.drift], ['Heat cleared (' + (G.counts.heat || 0) + 'x)', G.bd.heat || 0], ['Near misses (' + (G.counts.near || 0) + ')', G.bd.near || 0], ['Side jobs (' + (G.counts.side || 0) + '/2)', G.bd.side || 0], ['Copilot reviews & connections', G.bd.other - G.dateScore]];
   if (G.date) rows.push(['Ashlyn (RailHouse Tavern): ' + ({ yes: 'date accepted', no: 'politely declined', missed: 'went to voicemail' })[G.date], G.dateScore]);
   if (G.bd.epi) rows.push(['Date night at RailHouse (' + G.epi.at + ')', G.bd.epi]);
   const table = '<table class="sum">' + rows.map(r => '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td></tr>').join('') + '<tr class="tot"><td>TOTAL</td><td>' + G.score + '</td></tr></table>';
@@ -1962,6 +2128,9 @@ function drawMinimap() {
     ROADS.forEach(r => { const a = tr(r.a[0], r.a[1]), b = tr(r.b[0], r.b[1]); x.lineWidth = r.w * sc_; x.beginPath(); x.moveTo(a[0], a[1]); x.lineTo(b[0], b[1]); x.stroke(); });
     x.fillStyle = 'rgba(255,230,0,.8)'; poly([[ZONE.x - 8, ZONE.z - 3.5], [ZONE.x + 8, ZONE.z - 3.5], [ZONE.x + 8, ZONE.z + 3.5], [ZONE.x - 8, ZONE.z + 3.5]]); x.fill();
     if (G.epi) { x.fillStyle = 'rgba(255,122,200,.95)'; poly([[TAV.zx - 8, TAV.zz - 3.5], [TAV.zx + 8, TAV.zz - 3.5], [TAV.zx + 8, TAV.zz + 3.5], [TAV.zx - 8, TAV.zz + 3.5]]); x.fill(); }
+    if (!G.badged && !G.epi) sideJobs().forEach(j => { if (j.state !== 'open') return; const t = tr(j.x, j.z); if (Math.hypot(t[0] - R, t[1] - R) > R - 6) return;
+      x.fillStyle = '#7be8ff'; x.strokeStyle = '#06303c'; x.lineWidth = 2; x.beginPath(); x.arc(t[0], t[1], 6, 0, TAU); x.fill(); x.stroke();
+      x.fillStyle = '#06303c'; x.font = '900 8px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(j.key === 'coffee' ? 'C' : 'P', t[0], t[1] + .5); });
     x.fillStyle = '#000'; const cp_ = tr(G.car.x, G.car.z); x.fillRect(cp_[0] - 3, cp_[1] - 3, 6, 6);
     collectibles.forEach(o => { if (o.taken || o.loc !== 'ext') return; const t = tr(o.x, o.z); if (Math.hypot(t[0] - R, t[1] - R) < R - 4) { x.fillStyle = COLL[o.type].mini; x.beginPath(); x.arc(t[0], t[1], 3, 0, TAU); x.fill(); } });
   } else {
@@ -2018,7 +2187,7 @@ function update(dt) {
   } else {
     updateFoot(dt); updateCones(dt);
   }
-  updateNpcs(dt); updateGhost();
+  updateNpcs(dt); updateGhost(); updateSide();
   updateCollectibles(dt);
   cpUpdate(dt); scrumUpdate(dt); updateCall(dt);
   if (camShake > 0) camShake = Math.max(0, camShake - dt * 2.5);
@@ -2201,7 +2370,7 @@ function frame(now) {
   if (G.mode === 'play' && G.paused) { renderer.render(scene, camera); return; }
   if (G.mode === 'play') {
     update(dt);
-    const night = updateSky(G.gm), beam = camry.userData.beam;
+    const night = updateSky(G.gm), beam = camry.userData.beam; if (G.loc === 'ext') updateNight(G.gm);
     beam.visible = night > .15 && G.loc === 'ext'; beam.material.opacity = night * .5;
     if (G.mode === 'play') {
       // visuals follow state
@@ -2211,7 +2380,7 @@ function frame(now) {
       const pt = G.hunger < 30 && !G.done.lunch ? 1 : 0; matt.userData.spr.visible = !G.inCar;
     }
   } else if (G.mode === 'title') {
-    G.t += dt; updateSky(G.gm); matt.position.set(G.foot.x, 0, G.foot.z); poseMatt(dt); updateCamera(dt, true);
+    G.t += dt; updateSky(G.gm); updateNight(G.gm); matt.position.set(G.foot.x, 0, G.foot.z); poseMatt(dt); updateCamera(dt, true);
     camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h;
   } else {
     G.t += dt; updateConfetti(dt); if (G.rpgCanvas && G.rpgCanvas.isConnected) drawRPG(G.rpgCanvas, G.t);
@@ -2270,7 +2439,7 @@ function mergeStatic(root, skip, cell) {
   const extDynamic = new Set(ext.children);                        // camry, smoke puffs: added before the world is built
   buildExterior(); extDynamic.add(zoneMesh); extDynamic.add(doorRing);
   G.mergeStats = { ext: mergeStatic(ext, extDynamic, 120) };
-  buildCones(); buildTraffic();
+  buildCones(); buildTraffic(); buildSide();
   buildInterior();
   G.mergeStats.int = mergeStatic(intr, new Set([turnArm, ...Object.values(RINGS).map(R => R.mesh)]), 1e6);
   buildCoworkers();
@@ -2278,7 +2447,7 @@ function mergeStatic(root, skip, cell) {
 camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; camry.userData.driver.visible = false;
 matt.position.set(G.foot.x, 0, G.foot.z); matt.rotation.y = G.foot.h;
 resize(); camSnap = true;
-window.MGS = { G, RUN, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
+window.MGS = { G, RUN, SIDE, NIGHT, nearMiss, crash, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
 requestAnimationFrame(frame);
 window.MGS_BOOTED = true;
 try { const m = sessionStorage.getItem('mgs-retry'); if (m) { sessionStorage.removeItem('mgs-retry'); startGame(m === 'free' ? 'free' : 'daily'); } } catch (_) {}
