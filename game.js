@@ -123,6 +123,11 @@ const Snd = {
     n.forEach((f, i) => { this.tone(f, .18, 'square', .1, 0, i * .13); this.tone(f / 2, .18, 'triangle', .1, 0, i * .13); });
     this.tone(1568, .8, 'square', .1, 0, n.length * .13); this.tone(784, .8, 'triangle', .12, 0, n.length * .13);
   },
+  sting() {   // objective-complete hit: low boom and a rising chord
+    this.tone(55, .7, 'sine', .3, -20); this.noise(.5, .12, 400);
+    [[220, 277, 330], [247, 311, 370]].forEach((c, i) => c.forEach(f => { this.tone(f, .5, 'sawtooth', .045, 0, i * .16); this.tone(f * 2, .35, 'triangle', .04, 0, i * .16); }));
+  },
+  whoop() { this.tone(700, .22, 'square', .05, 500); this.tone(1200, .22, 'square', .05, -500, .22); },
   sad() { [392, 349, 311, 262].forEach((f, i) => this.tone(f, .3, 'triangle', .15, 0, i * .25)); },
   level() { return this.muted ? 0 : .65 * SET.vol / 100; },
   applyLevel() { if (this.master) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, .02); },
@@ -186,21 +191,42 @@ const hemi = new THREE.HemisphereLight(0xffffff, 0x8aa07a, 0.85); scene.add(hemi
 const sun = new THREE.DirectionalLight(0xfff2d6, 0.9); sun.position.set(-60, 120, 80); scene.add(sun);
 
 /* ----- time of day: sunrise on the commute, golden afternoon, dusk and night for the date ----- */
-const SKY_KEYS = [   // [game minute, sky, hemisphere light, sun light, sun colour]
-  [450, 0xf4c3a0, .74, .68, 0xffbf8a], [480, 0xbfdcef, .82, .84, 0xffe4c0], [510, SKY, .85, .9, 0xfff2d6],
-  [900, SKY, .85, .9, 0xfff2d6], [980, 0xf3cf98, .82, .86, 0xffd59a], [1020, 0xf29b6c, .72, .7, 0xff9d62],
-  [1045, 0x8a5f8e, .56, .42, 0xd98f8f], [1070, 0x2a3760, .42, .22, 0x8fa0d8], [1100, 0x131a35, .36, .14, 0x7f90c8]
+const SKY_KEYS = [   // [game minute, horizon sky, hemisphere light, sun light, sun colour, zenith sky]
+  [450, 0xffb38a, .74, .7, 0xff9e6a, 0x5d6fbf], [480, 0xffd6b0, .82, .86, 0xffd1a0, 0x4f8fe0], [510, 0xbfe6ff, .86, .94, 0xfff0d2, 0x2f7fe8],
+  [900, 0xbfe6ff, .86, .94, 0xfff0d2, 0x2f7fe8], [980, 0xffd29a, .82, .9, 0xffc882, 0x4a86d8], [1020, 0xff9a62, .72, .76, 0xff8a4e, 0x6a5ab8],
+  [1045, 0xff6f8e, .58, .48, 0xff6a7a, 0x3b2f7a], [1070, 0x6a3f8a, .44, .26, 0xb47ad8, 0x1a1a4a], [1100, 0x2a2255, .38, .16, 0x8f90d8, 0x0a0c26]
 ];
-const skyCol = new THREE.Color(), _ca = new THREE.Color(), _cb = new THREE.Color();
+const skyCol = new THREE.Color(), zenCol = new THREE.Color(), _ca = new THREE.Color(), _cb = new THREE.Color();
 let winMat = null;   // office windows (interior), tinted with the sky
 function skyAt(gm) {
   let i = 0; while (i < SKY_KEYS.length - 2 && gm > SKY_KEYS[i + 1][0]) i++;
   const a = SKY_KEYS[i], b = SKY_KEYS[i + 1], t = clamp((gm - a[0]) / (b[0] - a[0]), 0, 1);
   skyCol.copy(_ca.setHex(a[1])).lerp(_cb.setHex(b[1]), t);
+  zenCol.copy(_ca.setHex(a[5])).lerp(_cb.setHex(b[5]), t);
   return { t, a, b, night: clamp((gm - 1035) / 50, 0, 1) };
 }
+/* gradient sky dome with a sun glow: follows the camera, drawn behind everything (outdoors only) */
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(820, 24, 14), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunC: { value: new THREE.Color() }, sunD: { value: new THREE.Vector3(0, .3, -1).normalize() }, glow: { value: 1 } },
+  vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform vec3 top, hor, sunC, sunD; uniform float glow; varying vec3 vD;' +
+    'void main(){ float h = clamp(vD.y, -0.2, 1.0); vec3 c = mix(hor, top, pow(max(h, 0.0), 0.55));' +
+    'c = mix(c, hor * 0.82, clamp(-h * 5.0, 0.0, 1.0));' +
+    'float s = max(dot(vD, sunD), 0.0); c += sunC * (pow(s, 6.0) * 0.35 + pow(s, 90.0) * 0.9 + step(0.9993, s) * 1.6) * glow;' +
+    'gl_FragColor = vec4(c, 1.0); }'
+}));
+skyDome.renderOrder = -10; skyDome.frustumCulled = false; scene.add(skyDome);
 function updateSky(gm) {
   const s = skyAt(gm);
+  skyDome.visible = G.loc === 'ext';
+  if (skyDome.visible) {
+    const u = skyDome.material.uniforms; u.top.value.copy(zenCol); u.hor.value.copy(skyCol);
+    const day = clamp((gm - 450) / (1080 - 450), 0, 1), ang = lerp(.06, Math.PI - .06, day), el = Math.sin(ang) * .9 + .02;
+    u.sunD.value.set(Math.cos(ang) * .8, el, -.6).normalize(); u.sunC.value.copy(sun.color);
+    u.glow.value = gm > 1075 ? clamp(1 - (gm - 1075) / 20, 0, 1) : 1;
+    skyDome.position.copy(camera.position);
+  }
   hemi.intensity = lerp(s.a[2], s.b[2], s.t); sun.intensity = lerp(s.a[3], s.b[3], s.t);
   sun.color.copy(_ca.setHex(s.a[4])).lerp(_cb.setHex(s.b[4]), s.t);
   if (G.loc === 'ext') {
@@ -849,6 +875,128 @@ function say(t, secs = 2.5) { G.speech = t; G.speechT = secs; }
 function fade(on) { $('fade').classList.toggle('on', on); }
 const dist = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);
 
+/* ======================= CINEMATIC FEEL: banners, area cards, heat, cash, radio ======================= */
+// big centre-screen banner when an objective lands (queued so two never overlap)
+const bannerQ = []; let bannerT = 0;
+function banner(title, sub, color) { bannerQ.push({ title, sub, color }); if (bannerT <= 0) nextBanner(); }
+function nextBanner() {
+  const b = bannerQ.shift(), el = $('banner'); if (!b) { el.classList.add('hidden'); return; }
+  el.innerHTML = '<h2>' + b.title + '</h2>' + (b.sub ? '<p>' + b.sub + '</p>' : '');
+  el.style.setProperty('--bc', b.color || '#ffcf4a'); el.classList.remove('hidden'); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
+  bannerT = 3.2; Snd.sting(); toastTimer = 0; $('toast').classList.add('hidden');   // the banner says the same thing, bigger
+}
+function updateBanner(dt) { if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) nextBanner(); } }
+// area name card (bottom-right), shown when Matt crosses into a new part of town
+let areaT = 0;
+function areaCard(name, sub) {
+  const el = $('area'); el.innerHTML = '<b>' + name + '</b>' + (sub ? '<small>' + sub + '</small>' : '');
+  el.classList.remove('hidden', 'out'); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; areaT = 3.4;
+}
+function updateArea(dt) { if (areaT > 0) { areaT -= dt; if (areaT < .5) $('area').classList.add('out'); if (areaT <= 0) $('area').classList.add('hidden'); } }
+// letterboxed cinematic caption (run start, date night)
+let cineTimer = 0;
+function cine(kicker, line, secs = 3.4) {
+  const c = $('cine-cap'); c.innerHTML = '<small>' + kicker + '</small><b>' + line + '</b>';
+  document.body.classList.add('cine'); clearTimeout(cineTimer); cineTimer = setTimeout(() => document.body.classList.remove('cine'), secs * 1000);
+}
+// HEAT: reckless driving (cones, crashes, flooring it off-road) earns up to five stars. Nothing chases Matt and
+// nothing fails: let the heat cool off and you bank a bonus for how hot it got.
+const heat = { v: 0, calm: 0, peak: 0, shown: -1 };
+function addHeat(n) {
+  if (G.loc !== 'ext' || G.epi && G.epi.stage !== 'drive') return;
+  const before = Math.floor(heat.v); heat.v = Math.min(5, heat.v + n); heat.calm = 0; heat.peak = Math.max(heat.peak, Math.floor(heat.v));
+  if (Math.floor(heat.v) > before) { const st = $('stars'); st.classList.remove('flash'); void st.offsetWidth; st.classList.add('flash'); Snd.whoop(); }
+}
+function updateHeat(dt) {
+  if (G.inCar && G.loc === 'ext') { const c = G.car, sp = Math.hypot(c.vx, c.vz); if (sp > 30 && !c.onRoad) addHeat(.12 * dt); else if (sp > 38) addHeat(.05 * dt); }
+  heat.calm += dt;
+  if (heat.calm > 5 && heat.v > 0) {
+    heat.v = Math.max(0, heat.v - .35 * dt);
+    if (heat.v === 0 && heat.peak >= 1) { const bonus = heat.peak * 120; addScore(bonus, 'heat'); G.counts.heat = (G.counts.heat || 0) + 1;
+      popup('HEAT CLEARED +' + bonus, '#7be8ff'); if (heat.peak >= 3) banner('HEAT CLEARED', heat.peak + '-STAR STREAK  +' + bonus, '#7be8ff'); heat.peak = 0; }
+  }
+  const n = Math.ceil(heat.v - .001);
+  if (n !== heat.shown) { heat.shown = n; $('stars').querySelectorAll('i').forEach((s, i) => s.classList.toggle('on', i < n)); }
+  setCls(document.body, 'hot3', n >= 3 && G.loc === 'ext');
+}
+// cash-style score counter that rolls up toward the real score
+let cashShown = 0;
+function updateCash(dt) {
+  cashShown = G.score < cashShown ? G.score : Math.min(G.score, cashShown + Math.max(1, (G.score - cashShown) * damp(7, dt) + 40 * dt));
+  setText('score', '$' + Math.floor(cashShown).toLocaleString('en-US'));
+}
+// speed vignette: the screen edges tighten as the Camry gets going
+function updateGrade() {
+  const sp = G.inCar && G.loc === 'ext' ? Math.hypot(G.car.vx, G.car.vz) : 0, k = clamp((sp - 18) / 30, 0, 1);
+  const v = Math.round(k * 20) / 20; if (hc.speedfx !== v) { hc.speedfx = v; $('speedfx').style.opacity = v; }
+}
+
+/* ----- car radio: three made-up stations, every song generated live (no recordings) ----- */
+const STATIONS = [
+  { name: 'NEON 88.3', genre: 'SUNSET SYNTHWAVE', bpm: 100, kind: 'synth', col: '#ff4fa3' },
+  { name: 'TRUNK 101.9', genre: 'PANHANDLE BASS', bpm: 140, kind: 'trap', col: '#7be8ff' },
+  { name: 'MAGNOLIA 94.1', genre: 'SMOOTH YACHT GROOVE', bpm: 96, kind: 'yacht', col: '#ffcf4a' },
+  { name: 'RADIO OFF', genre: '', kind: null, col: '#9aa6c0' }
+];
+const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+const PROG = { synth: [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]], trap: [[50, 53, 57], [50, 53, 57], [46, 50, 53], [48, 52, 55]], yacht: [[50, 54, 57, 61], [47, 50, 54, 57], [43, 47, 50, 54], [45, 49, 52, 55]] };
+const Radio = {
+  st: clamp(store.get('mgs-radio', 0) | 0, 0, STATIONS.length - 1), playing: false, bus: null, step: 0, next: 0, timer: null, cardT: 0,
+  ensure() { const c = Snd.ctx; if (!c || this.bus) return !!c; this.bus = c.createGain(); this.bus.gain.value = 0; this.bus.connect(Snd.master); return true; },
+  start() {
+    if (!STATIONS[this.st].kind || !this.ensure()) { this.stop(); return; }
+    if (this.playing) return; this.playing = true; const c = Snd.ctx;
+    this.bus.gain.setTargetAtTime(.55, c.currentTime, .3); this.next = c.currentTime + .08; this.step = 0;
+    this.timer = setInterval(() => this.pump(), 40);
+  },
+  stop() { if (!this.playing) return; this.playing = false; clearInterval(this.timer); if (this.bus) this.bus.gain.setTargetAtTime(0, Snd.ctx.currentTime, .08); },
+  cycle() { this.stop(); this.st = (this.st + 1) % STATIONS.length; store.set('mgs-radio', this.st); this.show(); Snd.noise(.18, .12, 2400, 0, 'bandpass'); },
+  show() {
+    const s = STATIONS[this.st], el = $('radio'); el.innerHTML = '<small>' + (s.kind ? 'NOW PLAYING' : '&nbsp;') + '</small><b>' + s.name + '</b>' + (s.genre ? '<span>' + s.genre + '</span>' : '');
+    el.style.setProperty('--rc', s.col); el.classList.remove('hidden', 'out'); this.cardT = 3.2;
+  },
+  pump() {
+    const c = Snd.ctx; if (!c || c.state !== 'running') return; const s = STATIONS[this.st], dur = 60 / s.bpm / 4;
+    while (this.next < c.currentTime + .18) { this.play(s.kind, this.step, this.next, dur); this.next += dur; this.step = (this.step + 1) % 64; }
+  },
+  v(t, f, d, type, vol, cut, slide) {   // one voice into the radio bus
+    const c = Snd.ctx, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + d * .6);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .005); g.gain.exponentialRampToValueAtTime(.0008, t + d);
+    let n = o; if (cut) { const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = cut; o.connect(lp); n = lp; }
+    n.connect(g); g.connect(this.bus); o.start(t); o.stop(t + d + .02);
+  },
+  nz(t, d, vol, freq, type) { const c = Snd.ctx, s = c.createBufferSource(); s.buffer = Snd.nbuf; const f = c.createBiquadFilter(); f.type = type || 'highpass'; f.frequency.value = freq;
+    const g = c.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0008, t + d); s.connect(f); f.connect(g); g.connect(this.bus); s.start(t, Math.random() * .5); s.stop(t + d + .02); },
+  kick(t, v = .55) { this.v(t, 140, .32, 'sine', v, 0, 42); },
+  play(kind, step, t, dur) {
+    const bar = step >> 4, s = step & 15, ch = PROG[kind][bar], root = ch[0];
+    if (kind === 'synth') {
+      if (s % 4 === 0) this.kick(t); if (s === 4 || s === 12) this.nz(t, .18, .22, 1800, 'bandpass');
+      if (s % 2 === 1) this.nz(t, .04, .06, 8000);
+      if (s % 2 === 0) this.v(t, mtof(root - 24), dur * 1.8, 'sawtooth', .13, 520);
+      this.v(t, mtof(ch[s % 3] + 12 + (s % 6 === 5 ? 12 : 0)), dur * 1.4, 'square', .035, 2600);
+      if (s === 0) ch.forEach(m => this.v(t, mtof(m), dur * 15, 'sawtooth', .025, 1200));
+    } else if (kind === 'trap') {
+      if (s === 0 || s === 7 || s === 10) { this.kick(t, .5); this.v(t, mtof(root - 24), dur * (s === 0 ? 6 : 3), 'sine', .32, 0, s === 10 ? mtof(root - 22) : 0); }
+      if (s === 8) { this.nz(t, .2, .26, 1500, 'bandpass'); this.v(t, 190, .08, 'triangle', .1); }
+      this.nz(t, .03, .05, 9000); if (s >= 13 && bar % 2) this.nz(t + dur / 2, .02, .04, 9000);
+      const mel = [0, -1, 3, -1, 7, -1, 5, 3, -1, 10, -1, 7, -1, 3, 5, -1][s]; if (mel >= 0 && (bar < 2 || s < 8)) this.v(t, mtof(root + 24 + mel), .35, 'sine', .07);
+    } else {
+      if (s === 0 || s === 10) this.kick(t, .38); if (s === 4 || s === 12) this.nz(t, .1, .14, 2400, 'bandpass');
+      if (s % 2 === 0) this.nz(t, .03, .035, 6000);
+      const walk = [0, -1, -1, 7, -1, -1, 12, -1, 10, -1, -1, 7, -1, 5, -1, 4][s]; if (walk >= 0) this.v(t, mtof(root - 12 + walk), dur * 2.2, 'triangle', .2, 700);
+      if (s === 2 || s === 6 || s === 11) ch.forEach(m => { this.v(t, mtof(m + 12), dur * 3, 'sine', .045); this.v(t, mtof(m + 24), dur * 1.2, 'triangle', .012); });
+    }
+  },
+  update(dt) {
+    const want = G.mode === 'play' && !G.paused && G.inCar && G.loc === 'ext' && !(G.epi && G.epi.stage !== 'drive') && !!STATIONS[this.st].kind;
+    if (want && !this.playing) this.start(); else if (!want && this.playing) this.stop();
+    if (this.cardT > 0) { this.cardT -= dt; if (this.cardT < .4) $('radio').classList.add('out'); if (this.cardT <= 0) $('radio').classList.add('hidden'); }
+    setCls($('radio-btn'), 'hidden', !(G.mode === 'play' && G.inCar && G.loc === 'ext'));
+  }
+};
+
 /* ============================ INPUT ============================ */
 const input = { x: 0, y: 0, gas: false, brake: false, sprint: false, kx: 0, ky: 0, kgas: false, kbrake: false, ksprint: false };
 (function setupInput() {
@@ -938,6 +1086,7 @@ function updatePuffs(dt) { for (const p of puffs) if (p.life > 0) { p.life -= dt
 function crash(imp) {
   if (imp < 4) return; Snd.thud(clamp(imp / 30, .12, .5)); const c = G.car;
   if (imp > 7) shakePortrait(); c.suspV -= clamp(imp * .18, 0, 6); camShake = Math.max(camShake, clamp(imp / 25, 0, 1));
+  if (imp > 10) addHeat(.45);
   if (imp > 16) { c.hood = 1; c.bumpV += imp * .6; }
 }
 function updateCar(dt) {
@@ -985,7 +1134,7 @@ function updateCar(dt) {
   for (const k of cones) if (k.state === 0) {
     if (dist(k.x, k.z, c.x, c.z) < 3.4 || dist(k.x, k.z, c.x + fx * 2, c.z + fz * 2) < 2.8) {
       if (speed < 4) continue; k.state = 1; k.t = 0; k.vx = c.vx * 1.05 + rr(-4, 4); k.vz = c.vz * 1.05 + rr(-4, 4); k.vy = rr(15, 22); k.spin = rr(6, 12);
-      G.counts.cones++; addScore(50, 'cones'); if (G.counts.cones >= 30) unlock('cones'); popup('+50 CONE!', '#ff9a3c'); Snd.cone(); c.vx *= .985; c.vz *= .985;
+      G.counts.cones++; addHeat(.35); addScore(50, 'cones'); if (G.counts.cones >= 30) unlock('cones'); popup('+50 CONE!', '#ff9a3c'); Snd.cone(); c.vx *= .985; c.vz *= .985;
     }
   }
   // drift scoring near capitol corners
@@ -1205,19 +1354,19 @@ function exitCar() {
   G.foot.x = c.x + Math.cos(c.h) * 3.8; G.foot.z = c.z - Math.sin(c.h) * 3.8; G.foot.h = c.h; G.foot.vx = G.foot.vz = 0;
   camry.userData.driver.visible = false; camry.userData.tailM.color.setHex(0x661111); camSnap = false;
 }
-function enterCar() { G.inCar = true; camry.userData.driver.visible = true; Snd.tone(220, .1, 'square', .1); Snd.tone(330, .1, 'square', .1, 0, .1); }
+function enterCar() { G.inCar = true; Radio.show(); camry.userData.driver.visible = true; Snd.tone(220, .1, 'square', .1); Snd.tone(330, .1, 'square', .1, 0, .1); }
 function enterOffice() {
   G.transition = true; fade(true);
   setTimeout(() => {
     G.loc = 'int'; ext.visible = false; intr.visible = true; scene.background = new THREE.Color(0x1b2233); scene.fog = null;
     intr.add(matt); G.foot.x = -17; G.foot.z = 8; G.foot.h = Math.PI / 2; G.foot.vx = G.foot.vz = 0; camSnap = true;
-    fade(false); G.transition = false; toast('WELCOME TO EY. BADGE IN AT THE TURNSTILE!', 2600);
+    fade(false); G.transition = false; areaCard('EY OFFICE', '210 E COLLEGE AVE'); toast('WELCOME TO EY. BADGE IN AT THE TURNSTILE!', 2600);
   }, 380);
 }
 function actBadge() {
   G.badged = true; G.done.arrive = true; turnSolid.off = true; turnArm.material = M(0x2cff7a, { emissive: 0x00ff55, emissiveIntensity: .7 }); turnArm.rotation.y = 1.2;
   const rem = Math.max(0, T_DEADLINE - G.gm), bonus = 250 + Math.floor(rem) * 20; G.arriveStr = fmtShort(G.gm);
-  addScore(bonus, 'arrive'); if (G.gm < 481) unlock('early'); if (G.gm < T_LATE) unlock('ontime'); popup('BADGED IN ' + G.arriveStr + '  +' + bonus, '#7dff9a'); Snd.ding(); toast('BADGED IN AT ' + G.arriveStr + '. ARRIVAL LOCKED. +' + bonus, 3000);
+  addScore(bonus, 'arrive'); if (G.gm < 481) unlock('early'); if (G.gm < T_LATE) unlock('ontime'); popup('BADGED IN ' + G.arriveStr + '  +' + bonus, '#7dff9a'); banner('CLOCKED IN', 'ARRIVED ' + G.arriveStr + '  +$' + bonus, '#7dff9a'); toast('BADGED IN AT ' + G.arriveStr + '. ARRIVAL LOCKED. +' + bonus, 3000);
 }
 
 /* ============================ METERS ============================ */
@@ -1281,7 +1430,7 @@ function cpAnswer(approve) {
   } else if (c.trap) { G.copilotCount++; addScore(40); popup('NICE CATCH!', '#7dff9a'); Snd.good(); }
   else { popup('Perfectly good PR rejected...', '#ffb3b3'); Snd.bad(); }
   cp.card = null; cp.gap = .22; $('cp-card').classList.add('hidden'); $('cp-count').textContent = G.copilotCount; $('cp-fill').style.width = G.copilotCount / QUOTA * 100 + '%';
-  if (G.copilotCount >= QUOTA) { G.done.copilot = true; addScore(500, 'obj'); popup('COPILOT QUOTA COMPLETE +500', '#7dff9a'); Snd.fanfare && Snd.good(); closeModal(); toast('COPILOT APPROVAL QUOTA COMPLETE!', 2600); }
+  if (G.copilotCount >= QUOTA) { G.done.copilot = true; addScore(500, 'obj'); popup('COPILOT QUOTA COMPLETE +500', '#7dff9a'); banner('OBJECTIVE COMPLETE', 'COPILOT QUOTA  +$500', '#c78bff'); Snd.fanfare && Snd.good(); closeModal(); toast('COPILOT APPROVAL QUOTA COMPLETE!', 2600); }
 }
 function cpUpdate(dt) {
   if (G.modal !== 'copilot' || G.tokenLock > 0) return;
@@ -1314,7 +1463,7 @@ function scrumStrike() {
   if (!sc.busy) { sc.busy = true; setTimeout(() => { if (G.modal === 'scrum') scrumShow(); }, 400); }
 }
 function scrumWin() {
-  G.done.scrum = true; addScore(1000, 'obj'); if (!G.counts.scrumStrikes) unlock('scrum'); popup('BACKUP SCRUM FACILITATOR: COMPLETE +1000', '#7dff9a'); Snd.coin(); Snd.ding(); closeModal(); toast('BACKUP SCRUM FACILITATOR: COMPLETE', 2600);
+  G.done.scrum = true; addScore(1000, 'obj'); if (!G.counts.scrumStrikes) unlock('scrum'); popup('BACKUP SCRUM FACILITATOR: COMPLETE +1000', '#7dff9a'); banner('OBJECTIVE COMPLETE', 'BACKUP SCRUM FACILITATOR  +$1,000', '#7be8ff'); Snd.coin(); Snd.ding(); closeModal(); toast('BACKUP SCRUM FACILITATOR: COMPLETE', 2600);
 }
 function scrumUpdate(dt) {
   if (G.modal !== 'scrum' || sc.busy) return; sc.t -= dt; $('sc-timer').style.width = Math.max(0, sc.t / 4 * 100) + '%';
@@ -1343,7 +1492,7 @@ function luPress() {
   } else {
     lu.eat = Math.min(100, lu.eat + 9); $('lu-fill').style.width = lu.eat + '%'; Snd.chew();
     G.hunger = Math.min(100, Math.max(G.hunger, lu.eat));
-    if (lu.eat >= 100) { G.lunchStage = 3; G.done.lunch = true; G.hunger = 100; G.buff = true; addScore(1000, 'obj'); if (G.gm <= 690) unlock('lunch'); $('portrait').classList.add('gold'); popup('CLEAN BULK UNLOCKED +1000', '#ffd23a'); Snd.coin(); Snd.ding(); closeModal(); toast('MANDATORY BEEF & RICE: CONSUMED. CLEAN BULK ACTIVE!', 3000); }
+    if (lu.eat >= 100) { G.lunchStage = 3; G.done.lunch = true; G.hunger = 100; G.buff = true; addScore(1000, 'obj'); if (G.gm <= 690) unlock('lunch'); $('portrait').classList.add('gold'); popup('CLEAN BULK UNLOCKED +1000', '#ffd23a'); banner('OBJECTIVE COMPLETE', 'BEEF &amp; RICE CONSUMED  +$1,000', '#ffcf4a'); Snd.coin(); Snd.ding(); closeModal(); toast('MANDATORY BEEF & RICE: CONSUMED. CLEAN BULK ACTIVE!', 3000); }
   }
 }
 $('lu-close').addEventListener('pointerdown', e => { e.preventDefault(); closeModal(); });
@@ -1368,7 +1517,7 @@ function connPick(o, b) {
   if (cn.sel.length >= 4) return; cn.sel.push(o); connRender(); if (cn.sel.length < 4) return;
   const g = cn.sel[0].g, ok = cn.sel.every(s => s.g === g);
   if (ok) { cn.solved.push(g); cn.tiles = cn.tiles.filter(t => t.g !== g); cn.sel = []; addScore(50); addToken(6); Snd.good(); $('cn-msg').textContent = 'CONNECTED: ' + CGROUPS[g].name; connRender();
-    if (cn.solved.length >= 4) { G.done.conn = true; addScore(750, 'obj'); if (!G.counts.connWrong) unlock('conn'); popup('EY CHRISTMAS CONNECTIONS COMPLETE +750', '#7dff9a'); Snd.ding(); closeModal(); toast('CHRISTMAS CONNECTIONS: COMPLETE!', 2600); } }
+    if (cn.solved.length >= 4) { G.done.conn = true; addScore(750, 'obj'); if (!G.counts.connWrong) unlock('conn'); popup('EY CHRISTMAS CONNECTIONS COMPLETE +750', '#7dff9a'); banner('OBJECTIVE COMPLETE', 'CHRISTMAS CONNECTIONS  +$750', '#7dff9a'); Snd.ding(); closeModal(); toast('CHRISTMAS CONNECTIONS: COMPLETE!', 2600); } }
   else {
     const counts = {}; cn.sel.forEach(s => counts[s.g] = (counts[s.g] || 0) + 1); const one = Object.values(counts).some(v => v === 3);
     $('cn-msg').textContent = one ? 'ONE AWAY...' : 'NOT A GROUP. +4% TOKENS'; Snd.bad(); addToken(4); G.counts.connWrong++;
@@ -1535,13 +1684,13 @@ function epiGo() {
     G.gm = T_END; G.inCar = true; Object.assign(G.car, { x: ZONE.x - 3, z: ZONE.z, h: Math.PI / 2, vx: 0, vz: 0, steer: 0, hood: 0 });
     camry.userData.driver.visible = true; tavZone.visible = true; ashlyn.mesh.visible = true;
     G.foot.x = ZONE.x; G.foot.z = ZONE.z - 4; camSnap = true; G.epi.stage = 'drive'; G.transition = false; fade(false); document.body.classList.remove('modal-open');
-    toast('5:00 PM. DATE WITH ASHLYN AT 6:00. HEAD TO RAILHOUSE TAVERN!', 3200);
+    cine('5:00 PM  ·  DOWNTOWN TALLAHASSEE', 'DATE NIGHT'); setTimeout(() => toast('DATE WITH ASHLYN AT 6:00. HEAD TO RAILHOUSE TAVERN!', 3200), 3000);
   }, 380);
 }
 function epiScene() {
   if (!G.epi || G.epi.stage !== 'drive') return; G.epi.stage = 'scene'; G.transition = true; document.body.classList.add('modal-open');
   const rem = 1080 - G.gm, late = rem < 0, bonus = late ? 100 : 300 + Math.round(rem) * 5;
-  G.epi.late = late; G.epi.at = fmtShort(G.gm); addScore(bonus, 'epi'); Snd.ding(); popup((late ? 'MADE IT +' : 'ON TIME +') + bonus, '#ff9ad5');
+  G.epi.late = late; G.epi.at = fmtShort(G.gm); addScore(bonus, 'epi'); Snd.ding(); popup((late ? 'MADE IT +' : 'ON TIME +') + bonus, '#ff9ad5'); banner('DATE NIGHT', (late ? 'FASHIONABLY LATE' : 'RIGHT ON TIME') + '  +$' + bonus, '#ff4fa3');
   G.foot.x = TAV.x - 1.2; G.foot.z = TAV.door.z - .6; G.foot.vx = G.foot.vz = 0; G.foot.h = Math.atan2(ashlyn.x - G.foot.x, ashlyn.z - G.foot.z);
   callUI('<p class="who">Ashlyn &middot; RailHouse Tavern</p><div class="bubble"><p>"' + (late ? 'There you are! I figured standup ran long.' : 'You made it, right on time!') + ' So, what are you drinking?"</p></div><p class="sub">Arrived ' + G.epi.at + ' &middot; +' + bonus + '</p>',
     [{ t: 'JUST WATER', cls: 'blue', k: 'N', fn: () => epiOrder(false) }, { t: 'AN RPG, ICE COLD', cls: 'green', k: 'Y', fn: () => epiOrder(true) }]);
@@ -1580,7 +1729,7 @@ function finish(kind, reason, sub) {
     const keys = Object.keys(d).sort(); while (keys.length > 60) delete d[keys.shift()]; store.set('mgs-daily', d);
     unlock('daily'); if (Object.keys(d).length >= 3) unlock('streak');
   }
-  const rows = [['Core objectives', G.bd.obj], ['Arrival bonus (' + (G.arriveStr || 'never') + ')', G.bd.arrive], ['Time remaining / fast-forward', G.bd.time], ['Collectibles (' + G.counts.collect + '/' + collectibles.length + ')', G.bd.collect], ['Traffic cones (' + G.counts.cones + ')', G.bd.cones], ['Capitol drifts (' + G.counts.drifts + ')', G.bd.drift], ['Copilot reviews & connections', G.bd.other - G.dateScore]];
+  const rows = [['Core objectives', G.bd.obj], ['Arrival bonus (' + (G.arriveStr || 'never') + ')', G.bd.arrive], ['Time remaining / fast-forward', G.bd.time], ['Collectibles (' + G.counts.collect + '/' + collectibles.length + ')', G.bd.collect], ['Traffic cones (' + G.counts.cones + ')', G.bd.cones], ['Capitol drifts (' + G.counts.drifts + ')', G.bd.drift], ['Heat cleared (' + (G.counts.heat || 0) + 'x)', G.bd.heat || 0], ['Copilot reviews & connections', G.bd.other - G.dateScore]];
   if (G.date) rows.push(['Ashlyn (RailHouse Tavern): ' + ({ yes: 'date accepted', no: 'politely declined', missed: 'went to voicemail' })[G.date], G.dateScore]);
   if (G.bd.epi) rows.push(['Date night at RailHouse (' + G.epi.at + ')', G.bd.epi]);
   const table = '<table class="sum">' + rows.map(r => '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td></tr>').join('') + '<tr class="tot"><td>TOTAL</td><td>' + G.score + '</td></tr></table>';
@@ -1773,8 +1922,8 @@ function updateHUD(dt) {
   if (lapOn) setText('lap', 'COMMUTE ' + fmtSecs(Math.floor(G.runT * 10) / 10) + (ghost.best ? '  ·  RECORD ' + fmtSecs(ghost.best.t) : ''));
   updateAchBanner(dt);
   updateEdgeArrow();
-  setText('keys', G.inCar ? 'W GAS  ·  S REVERSE  ·  A/D STEER  ·  SPACE DRIFT  ·  E EXIT  ·  P PAUSE' : 'WASD MOVE  ·  SHIFT SPRINT  ·  E INTERACT  ·  F FAST-FORWARD  ·  P PAUSE  ·  M MUTE');
-  setText('score', 'SCORE: ' + pad4(G.score)); setW('rpg-fill', Math.min(100, G.score / 5000 * 100));
+  setText('keys', G.inCar ? 'W GAS  ·  S REVERSE  ·  A/D STEER  ·  SPACE DRIFT  ·  E EXIT  ·  R RADIO  ·  P PAUSE' : 'WASD MOVE  ·  SHIFT SPRINT  ·  E INTERACT  ·  F FAST-FORWARD  ·  P PAUSE  ·  M MUTE');
+  updateCash(dt); setW('rpg-fill', Math.min(100, G.score / 5000 * 100));
   setText('token-val', Math.round(G.token) + '%'); setW('token-fill', G.token); setText('hunger-val', Math.round(G.hunger) + '%'); setW('hunger-fill', G.hunger);
   setCls($('meters'), 'hot', G.token > 85); setCls($('portrait'), 'sweaty', G.token > 85); setCls($('portrait'), 'gold', G.buff);
   $('chips').querySelectorAll('span').forEach(s => setCls(s, 'done', !!G.done[s.dataset.k]));
@@ -1865,7 +2014,7 @@ function update(dt) {
   if (G.loc === 'ext') {
     if (G.inCar) updateCar(dt); else { updateFoot(dt); camry.userData.driver.visible = false; }
     updateActors(dt); updateCones(dt); updatePuffs(dt); recordCommute();
-    const p = G.inCar ? G.car : G.foot, z = zoneOf(p.x, p.z); if (z !== G.zone) { G.zone = z; toast(ZT[z], 2000); }
+    const p = G.inCar ? G.car : G.foot, z = zoneOf(p.x, p.z); if (z !== G.zone) { G.zone = z; areaCard(ZN[z], ZT[z]); }
   } else {
     updateFoot(dt); updateCones(dt);
   }
@@ -1958,6 +2107,7 @@ function hotkey(e) {
   }
   if (c === 'Escape') { if (!e.repeat) setPaused(true); return true; }
   if (c === 'KeyF') { if (!e.repeat) fastForward(); return true; }
+  if (c === 'KeyR' && G.inCar && G.loc === 'ext') { if (!e.repeat) Radio.cycle(); return true; }
   return false;
 }
 
@@ -1982,7 +2132,7 @@ function startGame(mode) {
   if (G.mode !== 'title') return; mode = mode === 'free' ? 'free' : 'daily';
   setupRun(mode); closePanels();
   Snd.init(); G.mode = 'play'; G.runT = 0; setTimeout(rotateTip, 3600); $('title').classList.add('hidden'); $('hud').classList.remove('hidden'); $('controls').classList.remove('hidden');
-  if (G.idleJoy) G.idleJoy(); toast(mode === 'daily' ? 'DAILY SHIFT ' + dayLabel(RUN.key) + ': 7:30 AM. RUN TO YOUR BLACK CAMRY!' : '7:30 AM. RUN TO YOUR BLACK CAMRY!', 3000); camSnap = true; G.zone = 1;
+  if (G.idleJoy) G.idleJoy(); cine(mode === 'daily' ? 'DAILY SHIFT  ·  ' + dayLabel(RUN.key) : 'FREE PLAY', 'TALLAHASSEE, 7:30 AM'); setTimeout(() => { if (G.mode === 'play') toast('RUN TO YOUR BLACK CAMRY!', 2600); }, 3200); camSnap = true; G.zone = 1;
 }
 const startBtn = (id, mode) => { $(id).addEventListener('pointerdown', e => { e.preventDefault(); startGame(mode); }); $(id).addEventListener('click', () => startGame(mode)); };
 startBtn('start-btn', 'daily'); startBtn('free-btn', 'free');
@@ -2029,6 +2179,7 @@ $('ach-btn').addEventListener('click', () => openPanel('ach-panel'));
 document.querySelectorAll('.panel .close').forEach(b => b.addEventListener('click', closePanels));
 applySettings();
 window.addEventListener('pointerdown', () => Snd.init(), { passive: true });
+$('radio-btn').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); Snd.init(); Radio.cycle(); });
 
 let last = performance.now(), mmT = 0;
 // adaptive resolution: if the frame rate stays low, render fewer pixels (down to 1.25x); raise it again when there is headroom
@@ -2056,7 +2207,7 @@ function frame(now) {
       // visuals follow state
       if (G.loc === 'int' && matt.parent !== intr) intr.add(matt);
       matt.visible = !G.inCar; matt.position.set(G.foot.x, 0, G.foot.z); poseMatt(dt);
-      updateCamera(dt); updateHUD(dt); mmT -= dt; if (mmT <= 0) { mmT = .05; drawMinimap(); }
+      updateCamera(dt); updateHUD(dt); updateHeat(dt); updateBanner(dt); updateArea(dt); updateGrade(); Radio.update(dt); mmT -= dt; if (mmT <= 0) { mmT = .05; drawMinimap(); }
       const pt = G.hunger < 30 && !G.done.lunch ? 1 : 0; matt.userData.spr.visible = !G.inCar;
     }
   } else if (G.mode === 'title') {

@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#0b1220">
+<meta name="theme-color" content="#1a0b2e">
 <meta name="description" content="A 3D arcade open-world commute through Tallahassee. Beef, rice, Copilot tokens, and one very cold RPG.">
 <link rel="icon" href="icons/icon-192.png" sizes="192x192">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -17,20 +17,20 @@
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="grade"></div><div id="speedfx"></div><div id="heatfx"></div>
+<div id="cinebars"><i></i><i></i><div id="cine-cap"></div></div>
 
 <!-- ============ HUD ============ -->
 <div id="hud" class="hidden">
   <div id="tl">
     <div id="mapwrap"><canvas id="minimap" width="200" height="200"></canvas></div>
     <div id="scorebox">
-      <div id="score">SCORE: 0000</div>
       <div id="rpg"><span>RPG</span><div class="bar"><i id="rpg-fill"></i></div></div>
       <div id="zone-name">SOUTHWOOD</div>
     </div>
   </div>
 
   <div id="tc">
-    <div id="clock">07:30 AM EST</div>
     <div id="mission">GET TO YOUR BLACK CAMRY</div>
     <div id="dist" class="hidden"></div>
     <div id="lap" class="hidden"></div>
@@ -42,6 +42,12 @@
   </div>
 
   <div id="tr">
+    <div id="status">
+      <div id="clock">07:30 AM EST</div>
+      <div id="score">$0</div>
+      <div id="stars" aria-label="Heat level"><i></i><i></i><i></i><i></i><i></i></div>
+    </div>
+    <div id="trrow">
     <div id="portrait">
       <img id="portrait-img" alt="Matt" src="matt.png">
       <span class="sweat s1"></span><span class="sweat s2"></span><span class="sweat s3"></span>
@@ -55,11 +61,16 @@
         <button id="btn-pause" class="sysbtn" aria-label="Pause"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg></button>
       </div>
     </div>
+    </div>
   </div>
 
   <div id="speech" class="hidden"></div>
   <div id="edge-arrow" class="hidden"><svg viewBox="0 0 40 40"><path d="M8 6 L34 20 L8 34 L15 20 Z" fill="#ffe600" stroke="#000" stroke-width="3" stroke-linejoin="round"/></svg></div>
   <div id="popups"></div>
+  <div id="banner" class="hidden"></div>
+  <div id="area" class="hidden"></div>
+  <div id="radio" class="hidden"></div>
+  <button id="radio-btn" class="hidden" aria-label="Change radio station"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="14" r="2.6" fill="currentColor"/><path d="M13 12h5M13 15h5M6 8l11-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
   <div id="ach-pop" class="hidden"><small>ACHIEVEMENT UNLOCKED</small><b id="ach-name"></b></div>
 </div>
 
@@ -137,8 +148,15 @@
 
 <!-- ============ TITLE ============ -->
 <div id="title" class="screen">
+  <div class="sunset" aria-hidden="true"><div class="sun"></div><div class="sea"></div>
+    <svg class="palms" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMax slice"><g fill="#16062a">
+      <path d="M90 300 C96 220 104 160 122 96 L128 98 C112 160 106 222 104 300Z"/><path d="M124 96 C80 70 40 76 10 104 C48 86 86 86 122 102Z M124 96 C150 56 196 44 236 60 C196 62 160 76 128 102Z M124 96 C110 52 80 30 50 28 C82 44 104 66 120 100Z M124 96 C170 90 204 110 222 144 C190 118 160 106 126 102Z M124 96 C96 104 70 130 60 168 C82 132 104 114 128 102Z"/>
+      <path d="M1040 300 C1046 230 1060 170 1090 110 L1096 113 C1070 170 1058 232 1056 300Z"/><path d="M1092 110 C1050 80 1004 84 972 112 C1014 96 1052 96 1090 116Z M1092 110 C1122 72 1166 62 1200 80 C1164 80 1128 94 1096 116Z M1092 110 C1086 70 1060 44 1030 38 C1060 56 1078 80 1088 114Z M1092 110 C1134 110 1166 132 1180 166 C1152 140 1124 126 1094 116Z"/>
+      <path d="M0 300 L0 262 L60 262 L60 236 L120 236 L120 270 L210 270 L210 214 L250 214 L250 244 L330 244 L330 280 L860 280 L860 238 L930 238 L930 206 L980 206 L980 252 L1080 252 L1080 270 L1200 270 L1200 300Z"/></g></svg>
+  </div>
   <div class="title-card">
     <div class="title-portrait"><img id="title-img" alt="Matt Gilman" src="matt.png"></div>
+    <p class="kicker">TALLAHASSEE, FLORIDA</p>
     <h1>MATT GILMAN<br><span>SIMULATOR</span></h1>
     <p class="tag">Tallahassee, FL &middot; 7:30 AM &middot; Be at 210 E College Ave by 8:30 (you get about 3 minutes).</p>
     <ul class="how">

@@ -1,6 +1,6 @@
 # Matt Gilman Simulator
 
-A lightweight 3D arcade open-world sandbox for mobile Safari (and desktop), inspired by *The Simpsons: Hit & Run*, GTA and Saints Row.
+A lightweight 3D arcade open-world sandbox for mobile Safari (and desktop), inspired by *The Simpsons: Hit & Run*, GTA and Saints Row, with a sunset-and-neon look of its own.
 
 It is 7:30 AM in Tallahassee. Matt has to sprint to his Black Camry in a Southwood apartment complex, tear through Cascades Park and downtown, park outside the EY Office at 210 E College Ave by 8:30 AM, then survive a full workday: Copilot approvals, a backup Scrum facilitator gig, mandatory ground beef and rice, and EY Christmas Connections. Clock out with a high score and earn an ice-cold **RPG** (Rum, Pineapple, and Ginger Ale).
 
@@ -40,6 +40,7 @@ If the game can't start (files didn't load, no WebGL, or an error during setup),
 | Microwave and eating | Mash the button | Space |
 | Leave the laptop or breakroom | STEP AWAY / BACK | Esc |
 | Phone call | Buttons on the call card | Y answer or accept, N decline |
+| Change radio station (in the car) | Radio button (right side) | R |
 | Fast-forward | FAST-FORWARD button | F |
 | Pause / mute | Pause and speaker buttons (top-right) | P or Esc / M |
 
@@ -79,6 +80,17 @@ The time from clocking in to parking in the yellow zone is your commute. A timer
 Open **Settings** from the title screen or the pause menu: volume, steering sensitivity (gentle, normal, sharp), joystick side (swap the stick and buttons for left-thumb play), button size (large buttons for bigger thumbs), ghost car on or off, and screen shake on or off. Settings are saved on the device.
 
 There are no fail states: nothing in the game busts Matt or ends the run early. Missing a window only costs bonus points, and the game ends when all five objectives are done.
+
+## Look and feel
+
+The game has a sunset-and-neon open-world style. All of it is original to this game, with no borrowed logos, fonts, characters, maps or music:
+
+- **Sky and colour:** a gradient sky dome with a sun glow follows the clock. The palette moves from a peach sunrise to a deep blue noon, then a pink-and-violet dusk for date night. Static vignette and warm-tint layers grade the picture, and the screen edges tighten as the Camry picks up speed.
+- **HUD:** the clock, a cash-style score (it rolls up as points land) and five heat stars sit top-right. The radar is a rounded square, and the mission line is a glass strip across the top.
+- **Cinematics:** each run opens with letterbox bars and a caption ("TALLAHASSEE, 7:30 AM"), and date night gets its own. Finishing an objective shows a big **OBJECTIVE COMPLETE** banner with a sting. Crossing into a new part of town shows the area name bottom-right.
+- **Heat:** launching cones, crashing and flooring it off-road earn up to five stars, and at three or more the screen edges flash red and blue. Nothing chases Matt and nothing fails. Once the heat cools off you bank a bonus of 120 points per star you reached ("Heat cleared" on the results screen).
+- **Car radio:** three made-up stations, NEON 88.3 (sunset synthwave), TRUNK 101.9 (Panhandle bass) and MAGNOLIA 94.1 (smooth yacht groove), plus RADIO OFF. Every song is generated live with Web Audio, so there are no recordings. It plays only while Matt is driving. Press R or tap the radio button to change station; your station is remembered.
+- **Title screen:** sunset key art with a striped sun, palm silhouettes and a glass title card.
 
 ## Ashlyn's call and date night
 

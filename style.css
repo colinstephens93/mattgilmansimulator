@@ -407,3 +407,172 @@ body.bigbtn #btn-act{height:112px;max-width:150px;font-size:13px}
 body.bigbtn.kbd #btn-act,body.bigbtn.kbd #btn-exit{width:max-content;height:auto}
 
 @media (prefers-reduced-motion: reduce){ #ach-pop,.ach-new span{animation:none!important} }
+
+/* =====================================================================
+   OPEN-WORLD OVERHAUL: sunset/neon palette, condensed italic display type,
+   glass panels, cash + heat stars, objective banners, area cards, radio,
+   letterbox cinematics, colour grade. Later rules override the base styles above.
+   ===================================================================== */
+:root{
+  --pink:#ff4fa3;--sunset:#ff8a4c;--gold:#ffcf4a;--teal:#7be8ff;--cash:#6cf08e;--glass:#120a24b8;--glass2:#1a0f33e6;
+  --disp:"Futura Condensed ExtraBold","HelveticaNeue-CondensedBlack","Helvetica Neue Condensed Black","Avenir Next Condensed",Impact,"Arial Narrow","Arial Black",sans-serif;
+  --ey:#ffcf4a;
+}
+html,body{background:#1a0b2e}
+
+/* ---- colour grade + speed vignette + heat flashes (cheap static layers above the 3D view) ---- */
+#grade,#speedfx,#heatfx{position:fixed;inset:0;pointer-events:none;z-index:2}
+#grade{background:
+  radial-gradient(120% 90% at 50% 45%,transparent 58%,#2a0c3a66 100%),
+  linear-gradient(180deg,#ff7a5a1c 0%,transparent 35%,transparent 70%,#3a10501f 100%)}
+#speedfx{opacity:0;transition:opacity .25s;background:radial-gradient(90% 75% at 50% 50%,transparent 55%,#0a031acc 100%)}
+#heatfx{opacity:0}
+body.hot3 #heatfx{opacity:1;animation:sirenfx 1s steps(1) infinite}
+@keyframes sirenfx{0%{box-shadow:inset 0 0 60px 6px #ff2a4a88}50%{box-shadow:inset 0 0 60px 6px #2a6cff88}}
+
+/* ---- letterbox cinematic ---- */
+#cinebars i{position:fixed;left:0;right:0;height:12vh;background:#000;z-index:30;pointer-events:none;transition:transform .6s cubic-bezier(.2,.8,.2,1)}
+#cinebars i:first-child{top:0;transform:translateY(-101%)}
+#cinebars i:nth-child(2){bottom:0;transform:translateY(101%)}
+body.cine #cinebars i{transform:none}
+#cine-cap{position:fixed;left:calc(6vw + var(--safe-l));bottom:calc(14vh + 10px);z-index:31;pointer-events:none;opacity:0;transform:translateX(-20px);transition:opacity .5s,transform .5s;text-shadow:0 3px 12px #000c}
+body.cine #cine-cap{opacity:1;transform:none;transition-delay:.35s}
+#cine-cap small{display:block;font:700 12px/1.2 Arial,sans-serif;letter-spacing:4px;color:var(--teal);margin-bottom:4px}
+#cine-cap b{display:block;font-family:var(--disp);font-style:italic;font-size:clamp(30px,8vh,64px);line-height:.95;letter-spacing:1px;
+  background:linear-gradient(90deg,#fff 0%,#ffd3e8 40%,var(--pink) 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+body.cine #hud{opacity:0}
+#hud{transition:opacity .5s}
+
+/* ---- display type everywhere the HUD shouts ---- */
+#clock,#score,#mission,#toast,.pop,#banner h2,#area b,#radio b,h1,.pause-card h2,.panel h2,.stamp,#dist,#lap,#zone-name,#ff-btn,.gbtn,#cn-count,#cp-count,.titlebar{font-family:var(--disp);font-style:italic}
+
+/* ---- top-right status: clock, cash, heat stars ---- */
+#tr{flex-direction:column;align-items:flex-end;gap:6px}
+#trrow{display:flex;gap:6px;align-items:flex-start}
+#status{display:flex;flex-direction:column;align-items:flex-end;gap:0;text-shadow:0 2px 0 #000,0 0 10px #000a;line-height:1}
+#status #clock{background:none;border:0;padding:0;font-size:22px;color:#fff;letter-spacing:1px;text-shadow:0 2px 0 #000,0 0 10px #000a}
+#status #clock.urgent{color:#ff5a6e}
+#status #score{font-size:28px;color:var(--cash);letter-spacing:.5px;-webkit-text-stroke:1px #04210e}
+#stars{display:flex;gap:2px;margin-top:2px}
+#stars i{width:17px;height:17px;background:#ffffff38;clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)}
+#stars i.on{background:#fff;filter:drop-shadow(0 0 4px #fff)}
+#stars.flash i.on{animation:starflash .25s steps(1) 6}
+@keyframes starflash{50%{background:#ff3355}}
+
+/* ---- radar ---- */
+#mapwrap{border-radius:18px;border:2px solid #ffffffcc;background:#140c24;box-shadow:0 0 0 2px #0008,0 6px 18px #000a,inset 0 0 18px #000}
+#scorebox{gap:4px}
+#zone-name{font-size:11px;color:#fff;opacity:1;letter-spacing:.5px;max-width:120px;text-shadow:0 2px 0 #000}
+#rpg{color:var(--gold);font-family:var(--disp);font-style:italic;font-size:12px}
+#rpg .bar{border-color:#ffffffaa}
+
+/* ---- mission strip, toasts, popups ---- */
+#mission{background:linear-gradient(90deg,transparent,var(--glass) 15%,var(--glass) 85%,transparent);border:0;border-radius:0;font-size:13px;letter-spacing:.5px;padding:5px 18px;text-shadow:0 2px 0 #000}
+#chips span{font-family:var(--disp);font-style:italic;font-size:9px;background:var(--glass);border-color:#ffffff30;border-radius:3px;letter-spacing:.5px}
+#chips span.done{background:var(--cash);color:#062b12;border-color:#062b12}
+#dist{background:var(--gold);border:0;border-radius:3px;font-size:11px;box-shadow:0 3px 0 #0007}
+#lap{background:var(--glass);border-radius:3px;padding:1px 8px;font-size:11px;color:var(--teal)}
+#toast{background:var(--glass2);border:0;border-left:4px solid var(--pink);border-radius:4px;font-size:14px;letter-spacing:.3px;box-shadow:0 8px 24px #0008;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.pop{font-size:26px;-webkit-text-stroke:1px #000;text-shadow:0 3px 0 #000}
+#ff-btn{background:var(--gold);border:0;border-radius:4px;box-shadow:0 4px 0 #0008}
+
+/* ---- portrait + meters ---- */
+#portrait{border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 3px var(--pink),0 6px 16px #000a}
+#portrait img{border-radius:50%}
+#portrait.gold{box-shadow:0 0 0 3px #ffd23a,0 0 18px 6px #ffd23acc}
+.meter label{font-family:var(--disp);font-style:italic;font-size:10px;letter-spacing:.5px}
+.bar{border:0;border-radius:2px;background:#0009;box-shadow:inset 0 0 0 1px #ffffff40;height:9px}
+.sysbtn{border-radius:50%;border:2px solid #ffffff70;background:var(--glass)}
+
+/* ---- objective banner ---- */
+#banner{position:absolute;left:0;right:0;top:30%;text-align:center;pointer-events:none;animation:bannerin 3.2s ease-out forwards}
+#banner h2{margin:0;font-family:var(--disp);font-style:italic;font-size:clamp(26px,min(9vh,10.5vw),72px);color:var(--bc,#ffcf4a);letter-spacing:2px;line-height:1;
+  -webkit-text-stroke:2px #000;text-shadow:0 4px 0 #000,0 0 30px #0009}
+#banner p{display:inline-block;margin:8px 0 0;padding:4px 18px;font:900 14px/1.3 Arial,sans-serif;letter-spacing:2px;color:#fff;background:linear-gradient(90deg,transparent,#000b 20%,#000b 80%,transparent)}
+@keyframes bannerin{0%{opacity:0;transform:scale(1.35)}8%{opacity:1;transform:scale(1)}85%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.98)}}
+
+/* ---- area name card ---- */
+#area{position:absolute;right:calc(16px + var(--safe-r));bottom:calc(130px + var(--safe-b));text-align:right;pointer-events:none;animation:areain .5s ease-out;transition:opacity .45s}
+#area.out{opacity:0}
+#area b{display:block;font-size:clamp(18px,min(5.5vh,6.5vw),40px);line-height:1;color:#fff;-webkit-text-stroke:1px #000;text-shadow:0 3px 0 #000,0 0 18px #0009;letter-spacing:.5px}
+#area small{display:block;margin-top:4px;font:800 11px/1.2 Arial,sans-serif;letter-spacing:2px;color:var(--teal);text-shadow:0 2px 0 #000}
+@keyframes areain{from{opacity:0;transform:translateX(30px)}to{opacity:1;transform:none}}
+body.kbd #area{bottom:calc(70px + var(--safe-b))}
+body.kbd #radio{bottom:calc(78px + var(--safe-b))}
+
+/* ---- radio ---- */
+#radio{position:absolute;left:50%;bottom:calc(18px + var(--safe-b));transform:translateX(-50%);text-align:center;pointer-events:none;animation:areain .35s ease-out;transition:opacity .35s}
+#radio.out{opacity:0}
+#radio small{display:block;font:800 10px/1.2 Arial,sans-serif;letter-spacing:3px;color:#fffc}
+#radio b{display:block;font-size:clamp(24px,6vh,40px);color:var(--rc,#fff);-webkit-text-stroke:1px #000;text-shadow:0 3px 0 #000,0 0 16px var(--rc,#fff)}
+#radio span{display:block;font:800 11px/1.2 Arial,sans-serif;letter-spacing:2px;color:#fff;text-shadow:0 2px 0 #000}
+#radio-btn{position:absolute;pointer-events:auto;top:calc(150px + var(--safe-t));right:calc(10px + var(--safe-r));width:44px;height:44px;border-radius:50%;border:2px solid #ffffff80;background:var(--glass);color:#fff;padding:9px}
+#radio-btn svg{width:100%;height:100%;display:block}
+body.kbd #radio-btn{display:none}
+
+/* ---- touch buttons: flat glass discs with neon rims ---- */
+.gbtn{border:2px solid #ffffffcc;box-shadow:0 4px 0 #0008,0 0 0 3px #00000040;text-shadow:0 1px 0 #000a;letter-spacing:.5px}
+.gbtn:active,.gbtn.down{box-shadow:0 1px 0 #0008}
+.gbtn.green{background:linear-gradient(160deg,#3ee08a,#13a35a)}
+.gbtn.red{background:linear-gradient(160deg,#ff5f86,#d6234f)}
+.gbtn.blue{background:linear-gradient(160deg,#5d7bff,#3a2fc9)}
+.gbtn.yellow{background:linear-gradient(160deg,#ffe07a,#ffb21a)}
+.gbtn.wide{border-radius:6px}
+#joy-base{background:#120a2455;border-color:#ffffff80}
+#joy-knob{background:radial-gradient(circle at 40% 35%,#fff,#ffd3e8)}
+
+/* ---- modals and panels in the same glass ---- */
+.modal{border-radius:10px!important;border:1px solid #ffffff30!important;background:var(--glass2)!important;box-shadow:0 18px 50px #000c!important}
+.titlebar{background:linear-gradient(90deg,#2a1450,#3b1a5e);font-size:13px;letter-spacing:.5px;border-bottom:2px solid var(--pink)}
+.titlebar.yb{background:linear-gradient(90deg,var(--gold),#ffb347);color:#1a0b2e;border-bottom-color:#1a0b2e}
+#m-call{background:var(--glass2);border:2px solid var(--pink);border-radius:22px}
+#m-call h3{color:var(--pink)}
+#pause{background:#1a0b2ee0;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.pause-card h2{font-size:56px;color:#fff;-webkit-text-stroke:2px #000;text-shadow:0 4px 0 var(--pink)}
+#end{background:linear-gradient(180deg,#1a0b2ef2,#3a1240f2)}
+.stamp{border-radius:4px;font-family:var(--disp);font-style:italic}
+.stamp.win{color:var(--gold);border-color:var(--gold);text-shadow:0 0 20px #ffcf4a88}
+.sum td:last-child{color:var(--cash)}
+.sum tr.tot td{border-top-color:var(--pink)}
+.panel h2{color:#fff;text-shadow:0 3px 0 var(--pink)}
+
+/* ---- title screen: sunset key art ---- */
+#title{background:linear-gradient(180deg,#1a0b2e 0%,#4a1460 28%,#c2307a 52%,#ff7a4c 68%,#ffb35c 76%,#2a0f3c 76.2%,#140726 100%);overflow:hidden}
+.sunset{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.sunset .sun{position:absolute;left:50%;top:76%;width:min(62vh,72vw);height:min(62vh,72vw);transform:translate(-50%,-62%);border-radius:50%;
+  background:linear-gradient(180deg,#fff4b0 0%,#ffcf4a 35%,#ff6a8a 80%);
+  -webkit-mask:linear-gradient(180deg,#000 0 52%,transparent 52% 55%,#000 55% 63%,transparent 63% 67%,#000 67% 74%,transparent 74% 79%,#000 79% 85%,transparent 85% 91%,#000 91%);
+  mask:linear-gradient(180deg,#000 0 52%,transparent 52% 55%,#000 55% 63%,transparent 63% 67%,#000 67% 74%,transparent 74% 79%,#000 79% 85%,transparent 85% 91%,#000 91%);
+  box-shadow:0 0 120px 40px #ff6a8a55}
+.sunset .sea{position:absolute;left:0;right:0;top:76%;bottom:0;background:repeating-linear-gradient(180deg,#ff6a8a22 0 2px,transparent 2px 9px)}
+.sunset .palms{position:absolute;left:0;right:0;bottom:24%;width:100%;height:42%}
+#title .title-card{max-width:520px;position:relative;z-index:1;background:linear-gradient(180deg,#12082480,#120824d0);border:1px solid #ffffff22;border-radius:14px;padding:16px 18px 14px;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 24px 60px #000a}
+.title-portrait{border:3px solid #fff;box-shadow:0 0 0 4px var(--pink),0 0 40px #ff4fa3aa}
+.kicker{margin:0 0 2px;font:900 11px/1.2 Arial,sans-serif;letter-spacing:5px;color:var(--teal)}
+h1{font-size:clamp(30px,7.6vh,56px);white-space:nowrap;letter-spacing:1px;transform:none;text-shadow:none;line-height:.9;color:#fff;-webkit-text-stroke:1px #000;filter:drop-shadow(0 4px 0 #000)}
+h1 span{background:linear-gradient(180deg,#fff2a8 0%,var(--gold) 35%,var(--sunset) 65%,var(--pink) 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-stroke:0}
+.tag{color:#ffe3f0}.how b{color:var(--gold)}.small{color:#d9c3ea}
+#best-line{color:var(--cash)}
+#start-btn{animation:none}
+.linkbtn{color:#fff}
+
+@media (orientation:portrait){
+  #status #clock{font-size:17px}#status #score{font-size:21px}#stars i{width:13px;height:13px}
+  #tc{top:calc(150px + var(--safe-t))}
+  #area{bottom:calc(27% + var(--safe-b));left:12px;right:12px}
+  #radio{bottom:auto;top:46%}
+  #radio-btn{top:calc(124px + var(--safe-t))}
+  #banner{top:30%}
+}
+@media (orientation:landscape) and (max-height:480px){
+  #status #clock{font-size:17px}#status #score{font-size:21px}#stars i{width:13px;height:13px}
+  #radio-btn{top:calc(128px + var(--safe-t))}
+  #area{bottom:calc(112px + var(--safe-b))}
+}
+@media (min-width:1100px) and (min-height:680px){ #radio-btn{top:calc(200px + var(--safe-t))} }
+@media (prefers-reduced-motion: reduce){
+  body.hot3 #heatfx{animation:none;box-shadow:inset 0 0 50px 4px #ff2a4a66}
+  #banner,#area,#radio,#stars.flash i.on{animation:none!important}
+  #cinebars i,#cine-cap{transition:none}
+}
