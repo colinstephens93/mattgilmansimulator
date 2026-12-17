@@ -297,10 +297,6 @@ function updateSunShadow() {
   sun.target.position.copy(_shadowFocus); sun.target.updateMatrixWorld();
 }
 
-const gradTex = (() => {
-  const t = new THREE.DataTexture(new Uint8Array([120, 190, 255]), 3, 1, THREE.LuminanceFormat);
-  t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.unpackAlignment = 1; t.needsUpdate = true; return t;
-})();
 const matCache = {};
 // M() is the workhorse lit material: matte surfaces use Lambert, glossy ones pass specular/shininess to get Phong.
 function M(color, o) {
@@ -686,11 +682,21 @@ function terrainH(x, z) {
 }
 
 function buildExterior() {
-  /* ground */
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800), M(0x78c466)); ground.rotation.x = -Math.PI / 2; ground.position.set(250, 0, -280); ext.add(ground);
-  const park = new THREE.Mesh(new THREE.PlaneGeometry(PARK.x1 - PARK.x0 + 24, PARK.z1 - PARK.z0 + 24), M(0x66bb55)); park.rotation.x = -Math.PI / 2; park.position.set((PARK.x0 + PARK.x1) / 2, .03, (PARK.z0 + PARK.z1) / 2); ext.add(park);
-  /* roads: textured asphalt (edge lines, double-yellow centre), plain intersection patches, curbs */
+  /* ground: subtle procedural grass mottling so the big lawns are not flat colour */
   const aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const grassBase = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), rng = mkRng(0x5eed);
+    x.fillStyle = '#f4f8f1'; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 240; i++) { const r = 3 + rng() * 12, px = rng() * 256, py = rng() * 256, g = x.createRadialGradient(px, py, 0, px, py, r);
+      g.addColorStop(0, rng() < .5 ? 'rgba(35,80,35,.12)' : 'rgba(255,255,225,.12)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(px - r, py - r, r * 2, r * 2); }
+    for (let i = 0; i < 1400; i++) { x.fillStyle = rng() < .55 ? 'rgba(30,70,30,.10)' : 'rgba(255,255,220,.10)'; x.fillRect(rng() * 256, rng() * 256, 1 + rng() * 1.5, 1 + rng() * 2.5); }
+    const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; return t;
+  })();
+  const groundTex = grassBase.clone(); groundTex.repeat.set(90, 90);
+  const parkTex = grassBase.clone(); parkTex.repeat.set((PARK.x1 - PARK.x0 + 24) / 22, (PARK.z1 - PARK.z0 + 24) / 22);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800), new THREE.MeshLambertMaterial({ color: lin(0x78c466), map: groundTex })); ground.rotation.x = -Math.PI / 2; ground.position.set(250, 0, -280); ext.add(ground);
+  const park = new THREE.Mesh(new THREE.PlaneGeometry(PARK.x1 - PARK.x0 + 24, PARK.z1 - PARK.z0 + 24), new THREE.MeshLambertMaterial({ color: lin(0x66bb55), map: parkTex })); park.rotation.x = -Math.PI / 2; park.position.set((PARK.x0 + PARK.x1) / 2, .03, (PARK.z0 + PARK.z1) / 2); ext.add(park);
+  /* roads: textured asphalt (edge lines, double-yellow centre), plain intersection patches, curbs */
   const roadTex = center => {
     const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d');
     g.fillStyle = '#3a3e47'; g.fillRect(0, 0, 256, 128);
