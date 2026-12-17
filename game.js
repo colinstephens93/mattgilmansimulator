@@ -337,7 +337,7 @@ function buildPerson(shirt, pants, brief) {
 
 function buildCamry() {
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-  const paint = M(0x0f1116);
+  const paint = new THREE.MeshToonMaterial({ color: 0x0f1116, gradientMap: gradTex });   // its own material so the garage can repaint it
   body.add(at(box(3.3, 1.0, 7.0, paint), 0, 1.0, 0));
   body.add(at(box(2.9, .95, 3.4, paint), 0, 1.95, -.5));
   const glass = new THREE.MeshToonMaterial({ color: 0x24344a, transparent: true, opacity: .55, gradientMap: gradTex });
@@ -352,11 +352,11 @@ function buildCamry() {
   const headM = new THREE.MeshBasicMaterial({ color: 0xfff3b0 }), tailM = new THREE.MeshBasicMaterial({ color: 0x661111 });
   body.add(at(box(.9, .3, .15, headM), 1.15, 1.22, 3.5)); body.add(at(box(.9, .3, .15, headM), -1.15, 1.22, 3.5));
   body.add(at(box(.9, .3, .15, tailM), 1.15, 1.25, -3.5)); body.add(at(box(.9, .3, .15, tailM), -1.15, 1.25, -3.5));
-  const wheels = [];
+  const wheels = [], rimM = new THREE.MeshToonMaterial({ color: 0xc0c4cc, gradientMap: gradTex });
   [[1.7, 2.2], [-1.7, 2.2], [1.7, -2.2], [-1.7, -2.2]].forEach(([x, z]) => {
     const w = new THREE.Group(); w.position.set(x, .66, z);
     const t = cyl(.66, .66, .5, 12, 0x141414); t.rotation.z = Math.PI / 2; w.add(t);
-    const h = cyl(.34, .34, .52, 6, 0xc0c4cc); h.rotation.z = Math.PI / 2; w.add(h); g.add(w); wheels.push(w);
+    const h = cyl(.34, .34, .52, 6, rimM); h.rotation.z = Math.PI / 2; w.add(h); g.add(w); wheels.push(w);
   });
   // Matt at the wheel
   const driver = new THREE.Group(); driver.position.set(.75, 1.9, .2); body.add(driver);
@@ -372,7 +372,11 @@ function buildCamry() {
   const beamTex = textTex(64, 128, (x, w, h) => { const gr = x.createLinearGradient(0, h, 0, 0); gr.addColorStop(0, 'rgba(255,240,190,.9)'); gr.addColorStop(1, 'rgba(255,240,190,0)'); x.fillStyle = gr; x.beginPath(); x.moveTo(w * .3, h); x.lineTo(w * .7, h); x.lineTo(w, 0); x.lineTo(0, 0); x.closePath(); x.fill(); });
   const beam = new THREE.Mesh(new THREE.PlaneGeometry(9, 20), new THREE.MeshBasicMaterial({ map: beamTex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
   beam.rotation.x = -Math.PI / 2; beam.position.set(0, .2, 13.4); beam.visible = false; g.add(beam);
-  g.userData = { body, hood, bumper, wheels, wheelS, tailM, headM, driver, beam };
+  // underglow: a soft additive glow on the road under the car (garage upgrade, hidden until bought)
+  const glowM = new THREE.MeshBasicMaterial({ map: textTex(64, 128, (x, w, h) => { const gr = x.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.6, 'rgba(255,255,255,.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.save(); x.scale(1, 2); x.fillStyle = gr; x.fillRect(0, 0, w, h / 2); x.restore(); }),
+    transparent: true, opacity: .6, depthWrite: false, blending: THREE.AdditiveBlending });
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 10.5), glowM); glow.rotation.x = -Math.PI / 2; glow.position.y = .14; glow.visible = false; g.add(glow);
+  g.userData = { body, hood, bumper, wheels, wheelS, tailM, headM, driver, beam, paint, rimM, glass, glow };
   mergeStatic(body, new Set([hood, bumper, driver, wheelS]), 1e6); mergeStatic(driver, new Set(), 1e6); mergeStatic(bumper, new Set(), 1e6);
   return g;
 }
@@ -1873,12 +1877,13 @@ const ACH = [
   ['near', 'THREADING THE NEEDLE', 'Pull off 10 near misses in one shift'],
   ['side', 'TEAM PLAYER', 'Finish the coffee run and the carpool in one shift'],
   ['storm', 'STORM CHASER', 'Park at EY while it is raining'],
-  ['photo', 'SHUTTERBUG', 'Take a picture in photo mode']
+  ['photo', 'SHUTTERBUG', 'Take a picture in photo mode'],
+  ['garage', 'FRESH PAINT', 'Buy your first upgrade in the garage']
 ];
 const achGot = store.get('mgs-ach', {});
 const achQ = []; let achT = 0;
-function unlock(id) {
-  if (G.mode === 'title' || achGot[id]) return; const a = ACH.find(x => x[0] === id); if (!a) return;
+function unlock(id, anywhere) {
+  if ((G.mode === 'title' && !anywhere) || achGot[id]) return; const a = ACH.find(x => x[0] === id); if (!a) return;
   achGot[id] = Date.now(); store.set('mgs-ach', achGot); G.newAch.push(id);
   if (G.mode === 'play') { achQ.push(a[1]); Snd.unlock(); }
 }
@@ -1999,7 +2004,9 @@ function finish(kind, reason, sub) {
   if (G.epi && G.epi.order) stats.push('DATE NIGHT: ' + (G.epi.order === 'rpg' ? 'ONE RPG, ICE COLD' : 'WATER. DISCIPLINED.'));
   const statLine = stats.length ? '<div class="best stats">' + stats.join(' &middot; ') + '</div>' : '';
   const achLine = G.newAch.length ? '<div class="ach-new"><b>ACHIEVEMENTS UNLOCKED</b>' + G.newAch.map(id => '<span>' + ACH.find(a => a[0] === id)[1] + '</span>').join('') + '</div>' : '';
-  const retry = statLine + bestLine + achLine + '<div class="end-btns"><button id="share-btn" class="gbtn blue wide">SHARE RESULT CARD</button><button id="retry-btn" class="gbtn green wide">ONE-TAP RETRY</button></div><button id="menu-btn" class="linkbtn">BACK TO TITLE (DAILY SHIFT / FREE PLAY)</button>';
+  let payLine = '';
+  if (kind !== 'bust' && G.score > 0) { garage.wallet += G.score; saveGarage(); payLine = '<div class="best pay">+$' + G.score.toLocaleString('en-US') + ' TO YOUR GARAGE &middot; WALLET $' + garage.wallet.toLocaleString('en-US') + '</div>'; }
+  const retry = statLine + bestLine + payLine + achLine + '<div class="end-btns"><button id="share-btn" class="gbtn blue wide">SHARE RESULT CARD</button><button id="retry-btn" class="gbtn green wide">ONE-TAP RETRY</button></div><button id="menu-btn" class="linkbtn">BACK TO TITLE (DAILY SHIFT / FREE PLAY)</button>';
   let h = '';
   const portrait = '<div class="vportrait"><img src="' + ($('portrait-img').currentSrc || 'matt.png') + '" alt="Matt">';
   const modeTag = '<div class="modetag">' + (RUN.mode === 'daily' ? 'DAILY SHIFT &middot; ' + dayLabel(RUN.key) : 'FREE PLAY') + '</div>';
@@ -2305,7 +2312,10 @@ function update(dt) {
 /* ============================ CAMERA ============================ */
 function updateCamera(dt, title) {
   let dp = new THREE.Vector3(), dl = new THREE.Vector3(), fov = 55;
-  if (title) {
+  if (title && gar.on) {
+    if (gar.drag == null) gar.yaw += dt * .22; const port = innerHeight > innerWidth, r = port ? 17 : 11.5;   // portrait: the panel covers the bottom half, so aim below the car to lift it into view
+    dp.set(G.car.x + Math.sin(gar.yaw) * r, port ? 11 : 4.4, G.car.z + Math.cos(gar.yaw) * r); dl.set(G.car.x, port ? -5.5 : 1.2, G.car.z); fov = port ? 50 : 45;
+  } else if (title) {
     const a = G.t * .15; dp.set(10 + Math.cos(a) * 38, 16, 22 + Math.sin(a) * 38); dl.set(10, 3, 22);
   } else if (G.loc === 'int') {
     const port = innerHeight > innerWidth, k = port ? 1 : .35, f = G.foot, d = port ? 1.3 : 1;
@@ -2428,6 +2438,71 @@ function photoKey(e) {
   return false;   // WASD / arrows fall through to the stick and orbit the camera
 }
 
+
+/* ============================ GARAGE ============================
+   Every finished shift pays its score into a garage wallet. Spend it on paint, rims, underglow and window tint
+   for the Camry, previewed live on the title screen. Purchases and the current look are saved on the device. */
+const GARAGE = {
+  paint: { n: 'PAINT', items: [['black', 'MIDNIGHT BLACK', 0x0f1116, 0], ['white', 'PEARL WHITE', 0xeef0f4, 800], ['silver', 'CHROME SILVER', 0xaab2bf, 1200], ['red', 'GARNET RED', 0x9a1c30, 1200],
+    ['teal', 'GULF TEAL', 0x14a6a0, 2000], ['orange', 'SUNSET ORANGE', 0xff7a2e, 2000], ['pink', 'FLAMINGO PINK', 0xff5fa8, 2500], ['violet', 'NEON VIOLET', 0x7a3cff, 3000], ['gold', 'CAPITOL GOLD', 0xd9a92a, 5000]] },
+  rims: { n: 'RIMS', items: [['silver', 'STOCK SILVER', 0xc0c4cc, 0], ['black', 'GLOSS BLACK', 0x1a1a1e, 600], ['gold', 'GOLD', 0xe0b030, 1500], ['pink', 'HOT PINK', 0xff4fa3, 1500], ['teal', 'ELECTRIC TEAL', 0x2de2e6, 1500]] },
+  glow: { n: 'UNDERGLOW', items: [['none', 'NONE', null, 0], ['pink', 'PINK', 0xff4fa3, 2500], ['teal', 'TEAL', 0x2de2e6, 2500], ['gold', 'GOLD', 0xffcf4a, 2500], ['lime', 'LIME', 0x6cf08e, 2500], ['violet', 'VIOLET', 0x9a5cff, 2500]] },
+  tint: { n: 'TINT', items: [['stock', 'STOCK', [0x24344a, .55], 0], ['limo', 'LIMO', [0x05070c, .9], 800], ['sunset', 'SUNSET', [0xff7a5a, .5], 1200], ['ice', 'ICE', [0x7be8ff, .42], 1200]] }
+};
+const GCATS = Object.keys(GARAGE);
+const garage = Object.assign({ wallet: null, owned: {}, paint: 'black', rims: 'silver', glow: 'none', tint: 'stock' }, store.get('mgs-garage', {}));
+if (garage.wallet == null) { const b = loadBest(); garage.wallet = b ? Math.min(b.score, 6000) : 0; }   // returning players start with their best shift (up to $6,000)
+const saveGarage = () => store.set('mgs-garage', garage);
+const gItem = (cat, id) => GARAGE[cat].items.find(i => i[0] === id) || GARAGE[cat].items[0];
+const gOwned = (cat, id) => gItem(cat, id)[3] === 0 || !!garage.owned[cat + ':' + id];
+function applyLook(look) {   // look: { paint, rims, glow, tint } (ids)
+  const u = camry.userData;
+  u.paint.color.setHex(gItem('paint', look.paint)[2]); u.rimM.color.setHex(gItem('rims', look.rims)[2]);
+  const gl = gItem('glow', look.glow)[2]; u.glow.visible = gl != null; if (gl != null) u.glow.material.color.setHex(gl);
+  const t = gItem('tint', look.tint)[2]; u.glass.color.setHex(t[0]); u.glass.opacity = t[1];
+}
+const gar = { on: false, cat: 'paint', look: null, sel: null, yaw: .6, drag: null, night: false };
+function garageOpen() {
+  Snd.init(); Snd.click(); gar.on = true; gar.look = { paint: garage.paint, rims: garage.rims, glow: garage.glow, tint: garage.tint }; gar.sel = null;
+  $('title').classList.add('hidden'); $('garage').classList.remove('hidden'); renderGarage();
+}
+function garageClose() {
+  gar.on = false; applyLook(garage); G.gm = T_START; gar.night = false; Snd.click();
+  $('garage').classList.add('hidden'); $('title').classList.remove('hidden'); renderTitle();
+}
+function renderGarage() {
+  $('gw').textContent = '$' + garage.wallet.toLocaleString('en-US');
+  $('g-tabs').innerHTML = GCATS.map(c => '<button data-c="' + c + '" class="' + (c === gar.cat ? 'on' : '') + '">' + GARAGE[c].n + '</button>').join('');
+  $('g-tabs').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { gar.cat = b.dataset.c; gar.sel = null; gar.look[gar.cat] = garage[gar.cat]; applyLook(gar.look); Snd.click(); renderGarage(); }));
+  const cat = gar.cat, cur = gar.sel || garage[cat];
+  $('g-items').innerHTML = GARAGE[cat].items.map(([id, name, val, price]) => {
+    const col = val == null ? 'transparent' : Array.isArray(val) ? '#' + val[0].toString(16).padStart(6, '0') : '#' + val.toString(16).padStart(6, '0');
+    const tagT = garage[cat] === id ? 'EQUIPPED' : gOwned(cat, id) ? 'OWNED' : '$' + price.toLocaleString('en-US');
+    return '<button data-id="' + id + '" class="gi' + (id === cur ? ' sel' : '') + (garage[cat] === id ? ' eq' : '') + '"><i style="background:' + col + '"' + (val == null ? ' class="none"' : '') + '></i><b>' + name + '</b><small>' + tagT + '</small></button>';
+  }).join('');
+  $('g-items').querySelectorAll('.gi').forEach(b => b.addEventListener('click', () => { gar.sel = b.dataset.id; gar.look[cat] = gar.sel; applyLook(gar.look); Snd.click(); renderGarage(); }));
+  const act = $('g-act'), id = gar.sel;
+  if (!id || id === garage[cat]) { act.textContent = 'EQUIPPED'; act.className = 'gbtn wide off'; act.onclick = null; }
+  else if (gOwned(cat, id)) { act.textContent = 'EQUIP ' + gItem(cat, id)[1]; act.className = 'gbtn green wide'; act.onclick = () => { garage[cat] = id; saveGarage(); Snd.good(); gar.sel = null; renderGarage(); }; }
+  else { const price = gItem(cat, id)[3], short = price - garage.wallet;
+    if (short > 0) { act.textContent = 'NEED $' + short.toLocaleString('en-US') + ' MORE'; act.className = 'gbtn wide off'; act.onclick = null; }
+    else { act.textContent = 'BUY FOR $' + price.toLocaleString('en-US'); act.className = 'gbtn green wide';
+      act.onclick = () => { garage.wallet -= price; garage.owned[cat + ':' + id] = true; garage[cat] = id; saveGarage(); Snd.coin(); Snd.ding(); const first = !achGot.garage; unlock('garage', true); gar.sel = null; renderGarage(); if (first) { G.newAch = []; $('g-act').textContent = 'ACHIEVEMENT UNLOCKED: FRESH PAINT'; } }; } }
+  $('g-night').textContent = gar.night ? 'PREVIEW: NIGHT' : 'PREVIEW: DAY';
+}
+$('garage-btn').addEventListener('click', garageOpen);
+$('g-done').addEventListener('click', garageClose);
+$('g-night').addEventListener('click', () => { gar.night = !gar.night; G.gm = gar.night ? 1090 : T_START; Snd.click(); renderGarage(); });
+(() => { const el = $('g-touch');
+  el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); gar.drag = e.clientX; });
+  el.addEventListener('pointermove', e => { if (gar.drag == null) return; gar.yaw -= (e.clientX - gar.drag) * .01; gar.drag = e.clientX; });
+  const up = () => { gar.drag = null; }; el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+})();
+function updateGlow() {   // underglow breathes a little and is much brighter after dark
+  const u = camry.userData; if (!u.glow.visible) return;
+  u.glow.material.opacity = (.3 + .55 * Math.max(NIGHT.glow, 0)) * (.88 + .12 * Math.sin(G.t * 3));
+}
+
 /* ============================ PAUSE / MUTE / HOTKEYS ============================ */
 function setPaused(on) {
   if (G.mode !== 'play' || G.paused === on) return;
@@ -2455,6 +2530,7 @@ document.addEventListener('visibilitychange', () => {
 const SCRUM_KEYS = { Digit1: 0, Digit2: 1, Digit3: 2, Numpad1: 0, Numpad2: 1, Numpad3: 2 };
 function hotkey(e) {
   const c = e.code;
+  if (gar.on) { if (c === 'Escape') { garageClose(); return true; } return c !== 'KeyM' ? false : (toggleMute(), true); }
   if (panelOpen()) { if (c === 'Escape') { closePanels(); return true; } return c !== 'KeyM' ? true : (toggleMute(), true); }
   if (c === 'KeyM') { if (!e.repeat) toggleMute(); return true; }
   if (G.mode !== 'play') return false;
@@ -2514,6 +2590,7 @@ function renderTitle() {
   if (d) lines.push("TODAY'S BEST: " + d.score.toLocaleString('en-US') + ' (' + d.rank + ')');
   if (b) lines.push('ALL-TIME BEST: ' + b.score.toLocaleString('en-US'));
   if (ghost.best) lines.push('COMMUTE RECORD: ' + fmtSecs(ghost.best.t));
+  lines.push('GARAGE WALLET: $' + garage.wallet.toLocaleString('en-US'));
   $('best-line').innerHTML = lines.join('<br>'); $('best-line').classList.toggle('hidden', !lines.length);
   renderAchPanel();
 }
@@ -2578,12 +2655,12 @@ function frame(now) {
       // visuals follow state
       if (G.loc === 'int' && matt.parent !== intr) intr.add(matt);
       matt.visible = !G.inCar; matt.position.set(G.foot.x, 0, G.foot.z); poseMatt(dt);
-      updateCamera(dt); updateHUD(dt); updateHeat(dt); updateBanner(dt); updateArea(dt); updateGrade(); Radio.update(dt); mmT -= dt; if (mmT <= 0) { mmT = .05; drawMinimap(); }
+      updateCamera(dt); updateHUD(dt); updateGlow(); updateHeat(dt); updateBanner(dt); updateArea(dt); updateGrade(); Radio.update(dt); mmT -= dt; if (mmT <= 0) { mmT = .05; drawMinimap(); }
       const pt = G.hunger < 30 && !G.done.lunch ? 1 : 0; matt.userData.spr.visible = !G.inCar;
     }
   } else if (G.mode === 'title') {
     G.t += dt; updateSky(G.gm); updateNight(G.gm); matt.position.set(G.foot.x, 0, G.foot.z); poseMatt(dt); updateCamera(dt, true);
-    camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h;
+    camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; updateGlow();
   } else {
     G.t += dt; updateConfetti(dt); if (G.rpgCanvas && G.rpgCanvas.isConnected) drawRPG(G.rpgCanvas, G.t);
   }
@@ -2646,10 +2723,10 @@ function mergeStatic(root, skip, cell) {
   G.mergeStats.int = mergeStatic(intr, new Set([turnArm, ...Object.values(RINGS).map(R => R.mesh)]), 1e6);
   buildCoworkers();
 }
-camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; camry.userData.driver.visible = false;
+camry.position.set(G.car.x, 0, G.car.z); camry.rotation.y = G.car.h; camry.userData.driver.visible = false; applyLook(garage);
 matt.position.set(G.foot.x, 0, G.foot.z); matt.rotation.y = G.foot.h;
 resize(); camSnap = true;
-window.MGS = { G, RUN, SIDE, NIGHT, WX, ph, photoEnter, photoExit, photoShoot, nearMiss, crash, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
+window.MGS = { garage, gar, garageOpen, garageClose, applyLook, G, RUN, SIDE, NIGHT, WX, ph, photoEnter, photoExit, photoShoot, nearMiss, crash, SET, ghost, npcs, achGot, unlock, setupRun, epiGo, epiScene, epiOrder, startEpilogue, carInTav, TAV, CGROUPS: () => CGROUPS, SCRUM: () => SCRUM, updateSky, shareCard, cardBlob, input, RINGS, ROUTE, camry, matt, collectibles, actors, cones, openModal, closeModal, enterOffice, actBadge, addToken, bust, win, startGame, ffTarget, setPaused, startCall, call, Snd, cp, guide, camera, renderer, scene, trackFps };   // debug hook
 requestAnimationFrame(frame);
 window.MGS_BOOTED = true;
 try { const m = sessionStorage.getItem('mgs-retry'); if (m) { sessionStorage.removeItem('mgs-retry'); startGame(m === 'free' ? 'free' : 'daily'); } } catch (_) {}

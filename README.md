@@ -70,7 +70,7 @@ Your all-time best, today's Daily Shift best and your commute record are saved o
 
 **Share result card** builds an image of the run (rank stamp, score, Matt's photo, the RPG for an S-rank, and a few stats). On iPhone it opens the share sheet with the image attached; on a laptop it shows the card with **Save image** and **Copy score text** buttons.
 
-There are 20 **achievements** (Early Bird, Speed Commuter, Cone Zone, Threading the Needle, Team Player, Storm Chaser, Shutterbug, Perfect Connections, Date Night and more). Open the list from the title screen. Unlocking one mid-run shows a banner.
+There are 21 **achievements** (Early Bird, Speed Commuter, Cone Zone, Threading the Needle, Team Player, Storm Chaser, Shutterbug, Fresh Paint, Perfect Connections, Date Night and more). Open the list from the title screen. Unlocking one mid-run shows a banner.
 
 ### Commute record and ghost car
 
@@ -103,6 +103,21 @@ Two cyan rings on the way to work offer optional side jobs, marked C and P on th
 - **Carpool:** stop at the bus stop on the cross street past Cascades Park to pick up a coworker. Who it is changes each shift and is the same for everyone on a Daily Shift. Drop them at the EY zone for 300 points, minus 50 per crash (never under 100), plus 100 for a smooth ride. Riders react out loud to crashes and near misses.
 
 A status line under the commute timer shows the job in progress. Finishing both in one shift unlocks **Team Player**.
+
+## Garage
+
+Every finished shift adds its score to your **garage wallet**, which is saved on the device and shown on the title and results screens. If you played before the garage existed, your wallet starts with your best score, up to $6,000.
+
+Open **GARAGE** from the title screen to spend it on the Camry. Tap an item to preview it on the real car, which spins in the 3D world (drag to rotate it). Then buy it, equip something you already own, or see how much more you need. **PREVIEW: NIGHT** shows the car after dark, which is where underglow shines.
+
+| Upgrade | Options | Price |
+|---|---|---|
+| Paint | Midnight Black (stock), Pearl White, Chrome Silver, Garnet Red, Gulf Teal, Sunset Orange, Flamingo Pink, Neon Violet, Capitol Gold | $800 - $5,000 |
+| Rims | Stock Silver, Gloss Black, Gold, Hot Pink, Electric Teal | $600 - $1,500 |
+| Underglow | None, Pink, Teal, Gold, Lime, Violet (pulses softly, much brighter at night) | $2,500 |
+| Window tint | Stock, Limo, Sunset, Ice | $800 - $1,200 |
+
+Your look is used for the whole shift, including photo mode. Your first purchase unlocks **Fresh Paint**.
 
 ## Weather
 
