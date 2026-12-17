@@ -746,6 +746,7 @@ function updateNight(gm) {
   NIGHT.pool.opacity = k * .55; NIGHT.pool.visible = k > .02;
   const neonDay = lin(0x6c6c6c).r;
   NIGHT.neon.forEach(m => m.color.setScalar(lerp(neonDay, 1, k))); NIGHT.halo.forEach(m => { m.opacity = k * .5; m.visible = k > .02; });
+  updateRoadSurface();
 }
 
 /* ---- terrain hills (Cascades Park) ---- */
@@ -780,7 +781,7 @@ function buildExterior() {
     else { g.fillStyle = '#e8e8e2'; for (let x = 0; x < 256; x += 64) g.fillRect(x, 62, 36, 3); }
     const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; return t;
   };
-  const flat = (geo, tex, x, y, z, ry) => { const mat = new THREE.MeshLambertMaterial({ map: tex }); ROADMATS.push(mat); const m = new THREE.Mesh(geo, mat); m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = ry || 0; m.position.set(x, y, z); ext.add(m); return m; };
+  const flat = (geo, tex, x, y, z, ry) => { const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: .95, metalness: 0, envMapIntensity: .2 }); ROADMATS.push(mat); const m = new THREE.Mesh(geo, mat); m.rotation.order = 'YXZ'; m.rotation.x = -Math.PI / 2; m.rotation.y = ry || 0; m.position.set(x, y, z); ext.add(m); return m; };
   const plainTex = roadTex(false); plainTex.repeat.set(1, 1);
   ROADS.forEach(r => {
     let ax = r.a[0], az = r.a[1], bx = r.b[0], bz = r.b[1]; const aisle = r.w <= 12;
@@ -1977,7 +1978,18 @@ function updateSide() {
    that is still going for date night. Rain darkens the sky, pulls the fog in, wets the roads (less grip, darker asphalt,
    spray), switches on lamps and headlights, and storms bring lightning and thunder. */
 const WX = { am: 0, pm: 0, pmAt: 999, rain: 0, wet: 0, storm: 0, flash: 0, bolt: 8, said: {} };
-const ROADMATS = [];   // asphalt materials, darkened when the roads are wet
+const ROADMATS = [];   // asphalt materials, darkened and made glossy when the roads are wet / at night
+function updateRoadSurface() {
+  const wk = Math.round(WX.wet * 20) / 20;
+  const nk = Math.round(Math.max(nightGlow(G.gm), WX.rain * .6) * 20) / 20;
+  const key = wk + '|' + nk;
+  if (key === WX.rk) return; WX.rk = key;
+  const gloss = Math.max(wk, nk * .45), rough = lerp(.95, .13, gloss), metal = lerp(0, .28, gloss), envI = lerp(.2, 1.55, gloss);
+  ROADMATS.forEach(m => {
+    m.color.setHex(0xffffff).convertSRGBToLinear().lerp(_wxRoad, wk);
+    m.roughness = rough; m.metalness = metal; m.envMapIntensity = envI;
+  });
+}
 function setupWeather(rng) {
   const a = rng(), b = rng(), c = rng(), d = rng();
   WX.am = a < .4 ? .55 + d * .45 : 0; WX.pm = b < .5 ? 1 : 0; WX.pmAt = 870 + Math.floor(c * 4) * 30;   // 2:30, 3:00, 3:30 or 4:00 PM
@@ -2022,7 +2034,7 @@ function updateWeather(dt) {
     rainGeo.setDrawRange(0, n * 2); rainGeo.attributes.position.needsUpdate = true; rainMesh.material.opacity = .25 + .35 * r;
   }
   // wet asphalt and road spray
-  const wk = Math.round(WX.wet * 20) / 20; if (wk !== WX.wk) { WX.wk = wk; ROADMATS.forEach(m => m.color.setHex(0xffffff).convertSRGBToLinear().lerp(_wxRoad, wk)); }
+  updateRoadSurface();
   if (out && G.inCar && WX.wet > .4) { const c = G.car, sp = Math.hypot(c.vx, c.vz); WX.sprayT = (WX.sprayT || 0) - dt;
     if (sp > 14 && WX.sprayT <= 0) { WX.sprayT = .09; puff(c.x - Math.sin(c.h) * 2.6 + rr(-.9, .9), c.z - Math.cos(c.h) * 2.6 + rr(-.9, .9), true); } }
   // lightning and thunder
